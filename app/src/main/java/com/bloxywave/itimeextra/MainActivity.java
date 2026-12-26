@@ -557,10 +557,10 @@ public final class MainActivity extends Activity {
         } else if (id.equals(UUID_HEART_MEASURE)) {
             if (value.length >= 2) {
                 int flags = value[0] & 0xff;
-                int heartRate = (flags & 1) == 0 || value.length < 3
+                heartRate = (flags & 1) == 0 || value.length < 3
                         ? value[1] & 0xff
                         : ((value[2] & 0xff) << 8) | (value[1] & 0xff);
-                healthText.setText("Heart rate: " + heartRate + " bpm     " + batteryLabel());
+                healthText.setText(heartRateLabel() + "     " + batteryLabel());
             }
         } else if (id.equals(UUID_BATTERY_LEVEL)) {
             if (value.length > 0) {
