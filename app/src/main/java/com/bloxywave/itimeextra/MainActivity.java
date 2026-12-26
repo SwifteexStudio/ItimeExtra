@@ -96,6 +96,7 @@ public final class MainActivity extends Activity {
                     connectedDevice = bluetoothGatt.getDevice();
                     gatt = bluetoothGatt;
                     connectionText.setText("Connected. Negotiating Bluetooth MTU...");
+                    bluetoothGatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH);
                     boolean requested = bluetoothGatt.requestMtu(247);
                     if (!requested) bluetoothGatt.discoverServices();
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
