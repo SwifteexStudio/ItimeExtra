@@ -6,6 +6,7 @@ import com.jieli.jl_rcsp.constant.StateCode;
 import com.jieli.jl_rcsp.impl.RcspAuth;
 import com.jieli.jl_rcsp.impl.WatchOpImpl;
 import com.jieli.jl_rcsp.interfaces.watch.OnWatchCallback;
+import com.jieli.jl_rcsp.interfaces.rcsp.OnRcspEventListener;
 import com.jieli.jl_rcsp.model.device.MusicNameInfo;
 import com.jieli.jl_rcsp.model.device.MusicStatusInfo;
 import com.jieli.jl_rcsp.tool.BooleanRcspActionCallback;
@@ -49,6 +50,9 @@ public final class JieliWatchBridge extends WatchOpImpl {
             }
         }
 
+    };
+
+    private final OnRcspEventListener rcspEventListener = new OnRcspEventListener() {
         @Override
         public void onMusicNameChange(BluetoothDevice device, MusicNameInfo info) {
             publishMusicInfo();
@@ -88,6 +92,7 @@ public final class JieliWatchBridge extends WatchOpImpl {
             }
         });
         registerOnWatchCallback(watchCallback);
+        registerOnRcspEventListener(rcspEventListener);
     }
 
     public void setListener(Listener listener) {
@@ -208,6 +213,7 @@ public final class JieliWatchBridge extends WatchOpImpl {
         BluetoothDevice device = targetDevice;
         if (device != null) detach(device);
         unregisterOnWatchCallback(watchCallback);
+        unregisterOnRcspEventListener(rcspEventListener);
         rcspAuth.destroy();
         super.release();
     }
