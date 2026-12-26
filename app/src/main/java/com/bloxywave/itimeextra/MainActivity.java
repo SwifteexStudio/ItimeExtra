@@ -497,7 +497,7 @@ public final class MainActivity extends Activity {
 
     private boolean sendJieliData(BluetoothDevice device, byte[] data) {
         if (data == null || data.length == 0 || gatt == null || jieliWriteCharacteristic == null) return false;
-        int chunkSize = Math.max(20, Math.min(180, mtu - 3));
+        int chunkSize = Math.max(20, Math.min(244, mtu - 3));
         synchronized (writeQueue) {
             for (int offset = 0; offset < data.length; offset += chunkSize) {
                 int length = Math.min(chunkSize, data.length - offset);
@@ -545,7 +545,7 @@ public final class MainActivity extends Activity {
             }
             writeInFlight = false;
             writeNextChunk();
-        }, 15);
+        }, 5);
     }
 
     private void handleCharacteristicValue(BluetoothGattCharacteristic characteristic, byte[] value) {
