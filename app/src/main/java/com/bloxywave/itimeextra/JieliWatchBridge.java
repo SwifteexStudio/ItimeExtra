@@ -177,10 +177,10 @@ public final class JieliWatchBridge extends WatchOpImpl {
         if (info == null) return;
         MusicNameInfo nameInfo = info.getMusicNameInfo();
         MusicStatusInfo statusInfo = info.getMusicStatusInfo();
-        String name = nameInfo == null ? "No track reported" : nameInfo.getName();
+        String name = nameInfo == null ? "No track reported" : "Track ID " + nameInfo.getCluster();
         boolean playing = statusInfo != null && statusInfo.isPlay();
-        int current = statusInfo == null ? 0 : statusInfo.getCurrentTime();
-        int total = statusInfo == null ? 0 : statusInfo.getTotalTime();
+        int current = 0;
+        int total = 0;
         Listener currentListener = listener;
         if (currentListener != null) {
             currentListener.onMusicInfo(name, playing, current, total);
