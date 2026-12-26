@@ -208,8 +208,7 @@ public final class MainActivity extends Activity {
             public void onMusicInfo(String name, boolean playing, int currentMs, int totalMs) {
                 runOnUiThread(() -> playerText.setText(
                         "Watch player: " + name + "\n" +
-                        (playing ? "Playing" : "Paused / stopped") + " · " +
-                        formatTime(currentMs) + " / " + formatTime(totalMs)));
+                        (playing ? "Playing" : "Paused / stopped")));
             }
         });
         transferManager = new MusicTransferManager(this, watchBridge);
