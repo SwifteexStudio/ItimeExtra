@@ -37,6 +37,7 @@ public final class BluetoothSession {
     private BluetoothDevice mtuWaitingDevice;
     private Runnable mtuTimeout;
     private boolean released;
+    private String lastFailure;
 
     private final BluetoothEventCallback bluetoothCallback = new BluetoothEventCallback() {
         @Override
@@ -50,7 +51,12 @@ public final class BluetoothSession {
                     auth.stopAuth(device, false);
                     stopMtuWait();
                     if (watch != null) watch.onDisconnected(device);
-                    notifyStatus("Disconnected from " + safeName(device) + ".");
+                    String disconnected = "Disconnected from " + safeName(device) + ".";
+                    if (lastFailure != null && !lastFailure.isEmpty()) {
+                        notifyError(disconnected + " Last reported failure: " + lastFailure);
+                    } else {
+                        notifyStatus(disconnected + " No RCSP/authentication error was reported before the link closed.");
+                    }
                 });
             }
         }
@@ -175,6 +181,7 @@ public final class BluetoothSession {
                 return false;
             }
             BluetoothDevice device = adapter.getRemoteDevice(address);
+            lastFailure = null;
             notifyStatus("Connecting to iTime watch " + address + "...");
             boolean started = bluetooth.connectBtDevice(device, BluetoothConstant.PROTOCOL_TYPE_BLE);
             if (!started && !bluetooth.isConnectedDevice(device)) {
@@ -289,6 +296,7 @@ public final class BluetoothSession {
     }
 
     private void notifyError(String message) {
+        lastFailure = message;
         Listener current = listener;
         if (current != null) current.onError(message);
     }
