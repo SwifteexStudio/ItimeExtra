@@ -80,15 +80,22 @@ public final class JieliWatchBridge extends WatchOpImpl {
 
             @Override
             public void onAuthSuccess(BluetoothDevice device) {
-                if (device == null) return;
+                if (device == null || !device.equals(targetDevice)) return;
                 authResults.put(device.getAddress(), true);
-                notifyStatus("Watch authenticated. Initializing music services...");
+                notifyStatus("Starting watch system initialization...");
                 notifyBtDeviceConnection(device, StateCode.CONNECTION_OK);
             }
 
             @Override
             public void onAuthFailed(BluetoothDevice device, int code, String message) {
-                if (device != null) authResults.put(device.getAddress(), false);
+                if (device == null || !device.equals(targetDevice)) return;
+                // Match Jieli Health's BluetoothHelper timeout compatibility path.
+                // System readiness is still required before enabling music operations.
+                if (code == RcspAuth.ERR_AUTH_DEVICE_TIMEOUT) {
+                    onAuthSuccess(device);
+                    return;
+                }
+                authResults.put(device.getAddress(), false);
                 notifyStatus("Watch authentication failed (" + code + "): " + message);
             }
         });
