@@ -33,6 +33,14 @@ public final class ItimeBleTransport {
             UUID.fromString("0000ae02-0000-1000-8000-00805f9b34fb");
     private static final UUID CCCD =
             UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+    private static final UUID RTK_SERVICE =
+            UUID.fromString("6e40ab01-b5a3-f393-e0a9-e50e24dcca9e");
+    private static final UUID RTK_NOTIFY =
+            UUID.fromString("6e40ab03-b5a3-f393-e0a9-e50e24dcca9e");
+    private static final UUID OTHER_SERVICE =
+            UUID.fromString("00003802-0000-1000-8000-00805f9b34fb");
+    private static final UUID OTHER_NOTIFY =
+            UUID.fromString("00004a02-0000-1000-8000-00805f9b34fb");
 
     // Official iTime transport uses a 206-byte data block and requests 209
     // at the GATT layer (three bytes are ATT overhead).
@@ -52,6 +60,21 @@ public final class ItimeBleTransport {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Listener listener;
     private final Queue<byte[]> writeQueue = new ArrayDeque<>();
+    private final Queue<NotifyTarget> notificationQueue = new ArrayDeque<>();
+    private NotifyTarget currentNotifyTarget;
+    private int notificationsEnabled;
+
+    private static final class NotifyTarget {
+        final UUID service;
+        final UUID characteristic;
+        final boolean required;
+
+        NotifyTarget(UUID service, UUID characteristic, boolean required) {
+            this.service = service;
+            this.characteristic = characteristic;
+            this.required = required;
+        }
+    }
 
     private BluetoothGatt gatt;
     private BluetoothDevice device;
@@ -96,6 +119,9 @@ public final class ItimeBleTransport {
         notificationRetries = 0;
         mtuRetries = 0;
         notificationsReceived = 0;
+        notificationsEnabled = 0;
+        notificationQueue.clear();
+        currentNotifyTarget = null;
         writesAccepted = 0;
         writesCompleted = 0;
         lastGattStatus = -1;
@@ -182,11 +208,14 @@ public final class ItimeBleTransport {
         if (chunkSize > 128) chunkSize -= 6;
         if (chunkSize < 20) chunkSize = 20;
 
-        for (int offset = 0; offset < data.length; offset += chunkSize) {
-            int count = Math.min(chunkSize, data.length - offset);
-            writeQueue.offer(Arrays.copyOfRange(data, offset, offset + count));
-        }
-        if (!writeInFlight) writeNext();
+        final byte[] copy = Arrays.copyOf(data, data.length);
+        handler.post(() -> {
+            for (int offset = 0; offset < copy.length; offset += chunkSize) {
+                int count = Math.min(chunkSize, copy.length - offset);
+                writeQueue.offer(Arrays.copyOfRange(copy, offset, offset + count));
+            }
+            if (!writeInFlight) writeNext();
+        });
         return true;
     }
 
@@ -252,27 +281,37 @@ public final class ItimeBleTransport {
             }
             stage = "enable-notifications";
             notificationRetries = 0;
-            notifyStatus("Jieli service found. Enabling AE02 notifications...");
-            handler.postDelayed(ItimeBleTransport.this::enableNotifications, 100L);
+            // Match official iTime platform 4: optional Realtek notify,
+            // required Jieli AE02 notify, then the auxiliary Nordic notify.
+            notificationQueue.clear();
+            notificationQueue.offer(new NotifyTarget(RTK_SERVICE, RTK_NOTIFY, false));
+            notificationQueue.offer(new NotifyTarget(JL_SERVICE, JL_NOTIFY, true));
+            notificationQueue.offer(new NotifyTarget(OTHER_SERVICE, OTHER_NOTIFY, false));
+            notifyStatus("Jieli service found. Registering the official iTime notification set...");
+            handler.postDelayed(ItimeBleTransport.this::enableNextNotification, 100L);
         }
 
         @Override
         public void onDescriptorWrite(BluetoothGatt source,
                                       BluetoothGattDescriptor descriptor, int status) {
             if (source != gatt || descriptor == null
-                    || !CCCD.equals(descriptor.getUuid())) return;
+                    || !CCCD.equals(descriptor.getUuid())
+                    || currentNotifyTarget == null
+                    || descriptor.getCharacteristic() == null
+                    || !currentNotifyTarget.characteristic.equals(
+                            descriptor.getCharacteristic().getUuid())) return;
             cancelStageTimeout();
             lastGattStatus = status;
             if (status != BluetoothGatt.GATT_SUCCESS) {
-                retryNotificationEnable("AE02 notification descriptor failed (status "
-                        + status + ").");
+                retryNotificationEnable("Notification descriptor "
+                        + currentNotifyTarget.characteristic + " failed (status " + status + ").");
                 return;
             }
-            stage = "notifications-enabled";
-            notifyStatus("AE02 notifications enabled. Preparing BLE transfer size...");
-            // Official iTime processes descriptor writes serially, then waits
-            // before starting MTU negotiation.
-            handler.postDelayed(ItimeBleTransport.this::requestMtu, 1000L);
+            notificationsEnabled++;
+            notificationRetries = 0;
+            notificationQueue.poll();
+            currentNotifyTarget = null;
+            handler.postDelayed(ItimeBleTransport.this::enableNextNotification, 100L);
         }
 
         @Override
@@ -358,49 +397,96 @@ public final class ItimeBleTransport {
         handler.postDelayed(this::discoverServices, 500L);
     }
 
-    private void enableNotifications() {
-        if (gatt == null || notifyCharacteristic == null) return;
+    private void enableNextNotification() {
+        if (gatt == null || !physicalConnected) return;
         stage = "enable-notifications";
+        currentNotifyTarget = notificationQueue.peek();
+        if (currentNotifyTarget == null) {
+            stage = "notifications-enabled";
+            notifyStatus("iTime notification queue completed (" + notificationsEnabled
+                    + " characteristics enabled). Preparing BLE transfer size...");
+            // Official iTime waits after the sequential descriptor queue.
+            handler.postDelayed(this::requestMtu, 1000L);
+            return;
+        }
         try {
-            if (!gatt.setCharacteristicNotification(notifyCharacteristic, true)) {
-                retryNotificationEnable("Android could not enable AE02 notifications.");
+            BluetoothGattService service = gatt.getService(currentNotifyTarget.service);
+            BluetoothGattCharacteristic characteristic = service == null ? null
+                    : service.getCharacteristic(currentNotifyTarget.characteristic);
+            if (characteristic == null) {
+                if (currentNotifyTarget.required) {
+                    failConnection("Required Jieli notification characteristic AE02 was not found.");
+                } else {
+                    notificationQueue.poll();
+                    currentNotifyTarget = null;
+                    handler.postDelayed(this::enableNextNotification, 100L);
+                }
                 return;
             }
-            BluetoothGattDescriptor descriptor = notifyCharacteristic.getDescriptor(CCCD);
+            if (currentNotifyTarget.required) notifyCharacteristic = characteristic;
+            if (!gatt.setCharacteristicNotification(characteristic, true)) {
+                retryNotificationEnable("Android could not enable "
+                        + currentNotifyTarget.characteristic + ".");
+                return;
+            }
+            BluetoothGattDescriptor descriptor = characteristic.getDescriptor(CCCD);
             if (descriptor == null) {
+                if (!currentNotifyTarget.required) {
+                    notificationQueue.poll();
+                    currentNotifyTarget = null;
+                    handler.postDelayed(this::enableNextNotification, 100L);
+                    return;
+                }
                 failConnection("The AE02 characteristic has no CCCD descriptor.");
                 return;
             }
-            int properties = notifyCharacteristic.getProperties();
+            int properties = characteristic.getProperties();
             if ((properties & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
                 descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
             } else if ((properties & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) {
                 descriptor.setValue(BluetoothGattDescriptor.ENABLE_INDICATION_VALUE);
             } else {
+                if (!currentNotifyTarget.required) {
+                    notificationQueue.poll();
+                    currentNotifyTarget = null;
+                    handler.postDelayed(this::enableNextNotification, 100L);
+                    return;
+                }
                 failConnection("AE02 does not support notifications or indications.");
                 return;
             }
             if (!gatt.writeDescriptor(descriptor)) {
-                retryNotificationEnable("Android rejected the AE02 CCCD write.");
+                retryNotificationEnable("Android rejected notification descriptor write for "
+                        + currentNotifyTarget.characteristic + ".");
                 return;
             }
             scheduleStageTimeout(2500L, () ->
-                    retryNotificationEnable("AE02 CCCD write timed out."));
+                    retryNotificationEnable("Notification descriptor write timed out for "
+                            + currentNotifyTarget.characteristic + "."));
         } catch (SecurityException error) {
-            failConnection("Bluetooth permission was lost while enabling AE02.");
+            failConnection("Bluetooth permission was lost while enabling notifications.");
         } catch (RuntimeException error) {
-            retryNotificationEnable("Could not enable AE02: " + error.getMessage());
+            retryNotificationEnable("Could not enable notification: " + error.getMessage());
         }
     }
 
     private void retryNotificationEnable(String message) {
         cancelStageTimeout();
+        if (currentNotifyTarget == null) return;
         if (++notificationRetries >= MAX_RETRIES) {
+            if (!currentNotifyTarget.required) {
+                notifyStatus(message + " Skipping optional notification.");
+                notificationQueue.poll();
+                currentNotifyTarget = null;
+                notificationRetries = 0;
+                handler.postDelayed(this::enableNextNotification, 100L);
+                return;
+            }
             failConnection(message + " Retries exhausted.");
             return;
         }
         notifyStatus(message + " Retrying...");
-        handler.postDelayed(this::enableNotifications, 500L);
+        handler.postDelayed(this::enableNextNotification, 500L);
     }
 
     private void requestMtu() {
@@ -513,7 +599,7 @@ public final class ItimeBleTransport {
         cancelWriteTimeout();
         if (++writeRetries >= MAX_RETRIES) {
             lastError = message;
-            reportError(message);
+            failConnection(message + " Retries exhausted.");
             return;
         }
         handler.postDelayed(this::performWrite, 150L);
