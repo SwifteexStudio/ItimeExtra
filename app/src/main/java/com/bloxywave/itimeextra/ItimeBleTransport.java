@@ -607,14 +607,14 @@ public final class ItimeBleTransport {
         try {
             if (Build.VERSION.SDK_INT >= 33) {
                 int result = gatt.writeCharacteristic(writeCharacteristic, currentWrite,
-                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
+                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
                 if (result != android.bluetooth.BluetoothStatusCodes.SUCCESS) {
                     retryWrite("Android rejected the Jieli AE01 write (code " + result + ").");
                     return;
                 }
             } else {
                 writeCharacteristic.setWriteType(
-                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
+                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
                 writeCharacteristic.setValue(currentWrite);
                 if (!gatt.writeCharacteristic(writeCharacteristic)) {
                     retryWrite("Android rejected the Jieli AE01 write.");
