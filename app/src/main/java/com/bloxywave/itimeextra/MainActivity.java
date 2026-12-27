@@ -252,6 +252,7 @@ public final class MainActivity extends Activity {
         root.addView(title);
         root.addView(subtitle);
         root.addView(connectionText);
+        root.addView(actionButton("Open diagnostics", v -> showDiagnostics()));
         root.addView(storageText);
 
         root.addView(actionButton("Connect to iTime", v -> connectSavedWatch()));
@@ -278,6 +279,8 @@ public final class MainActivity extends Activity {
         root.addView(section("BLUETOOTH DIAGNOSTICS"));
         root.addView(logText);
         ScrollView page = new ScrollView(this);
+        page.setFillViewport(false);
+        page.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         page.addView(root);
         setContentView(page);
     }
@@ -749,6 +752,25 @@ public final class MainActivity extends Activity {
         connectionText.setText("Disconnected");
         storageText.setText("Watch storage: not connected");
         log("GATT connection closed.");
+    }
+
+    private void showDiagnostics() {
+        TextView output = new TextView(this);
+        output.setText(logText.getText());
+        output.setTextIsSelectable(true);
+        output.setPadding(24, 24, 24, 24);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(output);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Bluetooth diagnostics")
+                .setView(scroll)
+                .setPositiveButton("Close", null)
+                .setNeutralButton("Copy", (dialog, which) -> {
+                    android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
+                            getSystemService(CLIPBOARD_SERVICE);
+                    if (clipboard != null) clipboard.setPrimaryClip(
+                            android.content.ClipData.newPlainText("Diagnostics", output.getText()));
+                }).show();
     }
 
     private void log(String message) {
