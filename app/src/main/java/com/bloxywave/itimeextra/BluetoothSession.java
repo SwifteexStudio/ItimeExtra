@@ -144,6 +144,14 @@ public final class BluetoothSession {
         option = BluetoothOption.createDefaultOption()
                 .setPriority(BluetoothConstant.PROTOCOL_TYPE_BLE)
                 .setScanFilterData("")
+                // iTime exposes the standard Jieli BLE transport:
+                // AE00 service, AE01 write, AE02 notifications.
+                // Pin the UUIDs instead of relying on SDK defaults so the
+                // authentication response characteristic is subscribed.
+                .setBleUUID(
+                        UUID.fromString("0000ae00-0000-1000-8000-00805f9b34fb"),
+                        UUID.fromString("0000ae01-0000-1000-8000-00805f9b34fb"),
+                        UUID.fromString("0000ae02-0000-1000-8000-00805f9b34fb"))
                 // Match Jieli's documented WatchOpImpl transport setup:
                 // authenticate explicitly, then negotiate the BLE data block.
                 .setMtu(509)
