@@ -3,8 +3,6 @@ package com.bloxywave.itimeextra;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 
-import java.util.UUID;
-
 /**
  * Owns the iTime BLE transport and Jieli watch protocol endpoint.
  *
@@ -102,6 +100,7 @@ public final class BluetoothSession {
             BluetoothDevice device = adapter.getRemoteDevice(address);
             lastFailure = null;
             notifyStatus("Connecting to saved iTime watch " + address + "...");
+            if (watch != null) watch.onTransportConnecting(device);
             boolean started = transport.connect(device);
             if (!started) {
                 notifyError("The iTime BLE connection could not be started.");
@@ -118,8 +117,8 @@ public final class BluetoothSession {
     }
 
     public void disconnect() {
-        if (transport == null || !transport.isConnected(transport.getConnectedDevice())) {
-            notifyStatus("No connected watch.");
+        if (transport == null) {
+            notifyStatus("No active BLE session.");
             return;
         }
         transport.disconnect();
