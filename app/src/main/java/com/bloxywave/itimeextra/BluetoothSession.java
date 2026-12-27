@@ -20,7 +20,7 @@ import java.util.HashSet;
 import java.util.UUID;
 
 /** Owns the single Jieli Bluetooth transport and its single RCSP authentication flow. */
-public final class BluetoothSession {
+public final class BluetoothSession implements ItimeWatchManager.Diagnostics {
     public interface Listener {
         void onStatus(String message);
         void onReady();
@@ -186,6 +186,7 @@ public final class BluetoothSession {
             bluetooth = BluetoothManager.getInstance();
             if (bluetooth == null) throw new IllegalStateException("Jieli Bluetooth manager is unavailable.");
             watch = new ItimeWatchManager(bluetooth);
+            watch.setDiagnostics(this);
             watch.setListener(new ItimeWatchManager.Listener() {
                 @Override
                 public void onStatus(String message) {
@@ -256,6 +257,24 @@ public final class BluetoothSession {
         if (device != null) bluetooth.disconnectBtDevice(device);
         else notifyStatus("No connected watch.");
     }
+
+    @Override
+    public int getBleNotificationsSeen() { return bleNotificationsSeen; }
+
+    @Override
+    public int getBleNotificationsMatched() { return bleNotificationsMatched; }
+
+    @Override
+    public int getAuthPacketsSent() { return authPacketsSent; }
+
+    @Override
+    public int getAuthPacketsReceived() { return authPacketsReceived; }
+
+    @Override
+    public int getRcspPacketsReceived() { return rcspPacketsReceived; }
+
+    @Override
+    public String getLastNotificationUuid() { return lastNotificationUuid; }
 
     public ItimeWatchManager getWatchManager() {
         return watch;
