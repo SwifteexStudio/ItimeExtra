@@ -66,6 +66,7 @@ public final class MainActivity extends Activity {
     private int mtu = 23;
     private boolean sdkAttachStarted;
     private boolean writeInFlight;
+    private int writeGeneration;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Queue<BluetoothGattDescriptor> descriptorQueue = new ArrayDeque<>();
@@ -109,6 +110,7 @@ public final class MainActivity extends Activity {
                     synchronized (writeQueue) {
                         writeQueue.clear();
                         writeInFlight = false;
+                        writeGeneration++;
                     }
                     connectionText.setText("Disconnected");
                     storageText.setText("Watch storage: not connected");
@@ -150,6 +152,28 @@ public final class MainActivity extends Activity {
                 }
                 writeNextDescriptor(bluetoothGatt);
             });
+        }
+
+        @Override
+        public void onCharacteristicWrite(BluetoothGatt bluetoothGatt,
+                                          BluetoothGattCharacteristic characteristic, int status) {
+            runOnUiThread(() -> {
+                if (bluetoothGatt != gatt || !writeInFlight ||
+                        !characteristic.getUuid().equals(UUID_JIELI_WRITE)) return;
+                writeInFlight = false;
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    synchronized (writeQueue) { writeQueue.poll(); }
+                    log("AE01 write completed: " + status);
+                    mainHandler.postDelayed(this::continueWrites, 30);
+                } else {
+                    log("AE01 write failed: " + status + "; retrying");
+                    mainHandler.postDelayed(this::continueWrites, 100);
+                }
+            });
+        }
+
+        private void continueWrites() {
+            writeNextChunk();
         }
 
         @Override
@@ -280,7 +304,6 @@ public final class MainActivity extends Activity {
         root.addView(logText);
         ScrollView page = new ScrollView(this);
         page.setFillViewport(false);
-        page.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         page.addView(root);
         setContentView(page);
     }
@@ -558,14 +581,16 @@ public final class MainActivity extends Activity {
         }
         log("TX accepted by Android: " + chunk.length + " bytes, write type " + writeType);
         writeInFlight = true;
-        // AE01 is WRITE_WITHOUT_RESPONSE. Pace packets to avoid overflowing the controller queue.
+        // Wait for onCharacteristicWrite before dequeuing. Android can accept a
+        // request while the controller is still busy with the previous write.
+        int generation = ++writeGeneration;
         mainHandler.postDelayed(() -> {
-            synchronized (writeQueue) {
-                writeQueue.poll();
+            if (writeInFlight && generation == writeGeneration) {
+                log("AE01 write callback timed out; reconnect required.");
+                writeInFlight = false;
+                closeGatt();
             }
-            writeInFlight = false;
-            writeNextChunk();
-        }, 20);
+        }, 3000);
     }
 
     private void handleCharacteristicValue(BluetoothGattCharacteristic characteristic, byte[] value) {
