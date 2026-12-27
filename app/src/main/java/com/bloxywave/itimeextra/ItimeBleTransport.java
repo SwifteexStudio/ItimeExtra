@@ -323,7 +323,9 @@ public final class ItimeBleTransport {
                 negotiatedMtu = mtu;
                 dataBlock = mtu <= 23 ? 20 : Math.min(TARGET_BLOCK, mtu - 3);
                 if (dataBlock < 20) dataBlock = 20;
-                finishTransportSetup();
+                // The official iTime state machine posts its ready state
+                // shortly after the MTU callback rather than inline.
+                handler.postDelayed(ItimeBleTransport.this::finishTransportSetup, 100L);
             } else {
                 retryMtu("MTU negotiation failed (status " + status + ").");
             }
