@@ -165,11 +165,6 @@ public final class ItimeBleTransport {
         return physicalConnected ? device : null;
     }
 
-    /** Exposes the active GATT instance so WatchOpImpl receives the same MTU event as iTime. */
-    public BluetoothGatt getBluetoothGatt() {
-        return gatt;
-    }
-
     public int getNegotiatedMtu() {
         return negotiatedMtu;
     }

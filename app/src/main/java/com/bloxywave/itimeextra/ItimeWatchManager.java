@@ -1,7 +1,6 @@
 package com.bloxywave.itimeextra;
 
 import android.bluetooth.BluetoothDevice;
-import android.bluetooth.BluetoothGatt;
 
 import com.jieli.jl_rcsp.constant.StateCode;
 import com.jieli.jl_rcsp.impl.WatchOpImpl;
@@ -70,13 +69,10 @@ public final class ItimeWatchManager extends WatchOpImpl {
         if (device == null) return;
         targetDevice = device;
         watchReady = false;
-        // Match the original iTime app: notify the Jieli operation layer of
-        // the connected device, then forward the negotiated GATT MTU.
+        // WatchOpImpl owns RCSP initialization. The original iTime WatchOpImpl
+        // is notified of the BLE connection here; MTU callbacks belong to the
+        // separate OTA manager, not WatchOpImpl.
         notifyBtDeviceConnection(device, StateCode.CONNECTION_OK);
-        BluetoothGatt gatt = transport.getBluetoothGatt();
-        if (gatt != null) {
-            onMtuChanged(gatt, transport.getNegotiatedMtu(), BluetoothGatt.GATT_SUCCESS);
-        }
         notifyStatus("Official iTime BLE transport is ready. Initializing RCSP...");
     }
 
