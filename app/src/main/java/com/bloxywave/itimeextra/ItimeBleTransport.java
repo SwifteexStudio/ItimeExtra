@@ -92,6 +92,9 @@ public final class ItimeBleTransport {
     private int negotiatedMtu = 23;
     private int dataBlock = 20;
     private int notificationsReceived;
+    private int characteristicChangesReceived;
+    private String lastNotificationUuid = "none";
+    private int lastNotificationLength;
     private int writesAccepted;
     private int writesCompleted;
     private int lastGattStatus = -1;
@@ -175,6 +178,13 @@ public final class ItimeBleTransport {
 
     public int getNotificationsReceived() {
         return notificationsReceived;
+    }
+
+    public String getNotificationDiagnostics() {
+        return "callbacks=" + characteristicChangesReceived
+                + ", AE02 RX=" + notificationsReceived
+                + ", last UUID=" + lastNotificationUuid
+                + ", last bytes=" + lastNotificationLength;
     }
 
     public int getWritesAccepted() {
@@ -276,6 +286,7 @@ public final class ItimeBleTransport {
             }
             writeCharacteristic = service.getCharacteristic(JL_WRITE);
             notifyCharacteristic = service.getCharacteristic(JL_NOTIFY);
+            notifyStatus("GATT inventory: " + describeGattServices(source));
             if (writeCharacteristic == null || notifyCharacteristic == null) {
                 failConnection("The iTime Jieli service is missing AE01 or AE02.");
                 return;
@@ -545,7 +556,29 @@ public final class ItimeBleTransport {
         if (current != null && device != null) current.onReady(device);
     }
 
+    private String describeGattServices(BluetoothGatt source) {
+        StringBuilder result = new StringBuilder();
+        for (BluetoothGattService service : source.getServices()) {
+            if (result.length() > 0) result.append(" | ");
+            result.append(service.getUuid()).append("[");
+            boolean first = true;
+            for (BluetoothGattCharacteristic characteristic : service.getCharacteristics()) {
+                if (!first) result.append(",");
+                first = false;
+                result.append(characteristic.getUuid()).append(" props=0x")
+                        .append(Integer.toHexString(characteristic.getProperties()));
+                BluetoothGattDescriptor descriptor = characteristic.getDescriptor(CCCD);
+                if (descriptor != null) result.append(" CCCD");
+            }
+            result.append("]");
+        }
+        return result.toString();
+    }
+
     private void handleNotification(UUID characteristicUuid, byte[] value) {
+        characteristicChangesReceived++;
+        lastNotificationUuid = characteristicUuid == null ? "null" : characteristicUuid.toString();
+        lastNotificationLength = value == null ? 0 : value.length;
         if (!JL_NOTIFY.equals(characteristicUuid) || value == null || value.length == 0) return;
         notificationsReceived++;
         Listener current = listener;

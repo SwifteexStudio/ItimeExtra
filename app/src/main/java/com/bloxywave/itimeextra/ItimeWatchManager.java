@@ -33,6 +33,7 @@ public final class ItimeWatchManager extends WatchOpImpl {
                         + ", MTU=" + transport.getNegotiatedMtu()
                         + ", data block=" + transport.getDataBlockSize()
                         + ", notifications RX=" + transport.getNotificationsReceived()
+                        + ", notification diagnostics=" + transport.getNotificationDiagnostics()
                         + ", writes accepted=" + transport.getWritesAccepted()
                         + ", writes completed=" + transport.getWritesCompleted()
                         + ", last GATT status=" + transport.getLastGattStatus()
