@@ -142,6 +142,12 @@ public final class MainActivity extends Activity {
         public void onDescriptorWrite(BluetoothGatt bluetoothGatt, BluetoothGattDescriptor descriptor, int status) {
             runOnUiThread(() -> {
                 log("CCCD write " + descriptor.getCharacteristic().getUuid() + ": " + status);
+                if (status != BluetoothGatt.GATT_SUCCESS && descriptor.getCharacteristic().getUuid().equals(UUID_JIELI_NOTIFY)) {
+                    connectionText.setText("Watch notification subscription failed. Reconnect.");
+                    log("Required AE02 subscription failed: " + status);
+                    descriptorQueue.clear();
+                    return;
+                }
                 writeNextDescriptor(bluetoothGatt);
             });
         }
@@ -270,12 +276,10 @@ public final class MainActivity extends Activity {
 
         root.addView(actionButton("Disconnect", v -> closeGatt()));
         root.addView(section("BLUETOOTH DIAGNOSTICS"));
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(logText);
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        setContentView(root);
+        root.addView(logText);
+        ScrollView page = new ScrollView(this);
+        page.addView(root);
+        setContentView(page);
     }
 
     private TextView section(String text) {
@@ -462,9 +466,9 @@ public final class MainActivity extends Activity {
             return;
         }
         BluetoothGattCharacteristic characteristic = descriptor.getCharacteristic();
-        byte[] value = (characteristic.getProperties() & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
-                ? BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
-                : BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE;
+        byte[] value = (characteristic.getProperties() & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
+                ? BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                : BluetoothGattDescriptor.ENABLE_INDICATION_VALUE;
         boolean started;
         if (Build.VERSION.SDK_INT >= 33) {
             started = bluetoothGatt.writeDescriptor(descriptor, value) == BluetoothGatt.GATT_SUCCESS;
@@ -474,6 +478,11 @@ public final class MainActivity extends Activity {
         }
         if (!started) {
             log("Could not subscribe to " + characteristic.getUuid());
+            if (characteristic.getUuid().equals(UUID_JIELI_NOTIFY)) {
+                connectionText.setText("Required watch notification subscription failed. Reconnect.");
+                descriptorQueue.clear();
+                return;
+            }
             mainHandler.post(() -> writeNextDescriptor(bluetoothGatt));
         }
     }
@@ -523,12 +532,14 @@ public final class MainActivity extends Activity {
         }
         if (chunk == null) return;
 
+        int writeType = (jieliWriteCharacteristic.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+                ? BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE : BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
         boolean started;
         try {
-            jieliWriteCharacteristic.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
+            jieliWriteCharacteristic.setWriteType(writeType);
             if (Build.VERSION.SDK_INT >= 33) {
                 started = gatt.writeCharacteristic(jieliWriteCharacteristic, chunk,
-                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothGatt.GATT_SUCCESS;
+                        writeType) == BluetoothGatt.GATT_SUCCESS;
             } else {
                 jieliWriteCharacteristic.setValue(chunk);
                 started = gatt.writeCharacteristic(jieliWriteCharacteristic);
@@ -542,6 +553,7 @@ public final class MainActivity extends Activity {
             mainHandler.postDelayed(this::writeNextChunk, 35);
             return;
         }
+        log("TX accepted by Android: " + chunk.length + " bytes, write type " + writeType);
         writeInFlight = true;
         // AE01 is WRITE_WITHOUT_RESPONSE. Pace packets to avoid overflowing the controller queue.
         mainHandler.postDelayed(() -> {
