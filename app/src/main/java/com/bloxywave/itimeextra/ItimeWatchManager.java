@@ -25,9 +25,12 @@ public final class ItimeWatchManager extends WatchOpImpl {
         public void onRcspInit(BluetoothDevice device, boolean initialized) {
             if (!initialized) {
                 watchReady = false;
-                notifyStatus("RCSP protocol initialization failed.");
+                boolean transportConnected = device != null && isDeviceConnected(device);
+                String message = "RCSP protocol initialization failed (Bluetooth transport connected: "
+                        + transportConnected + ").";
+                notifyStatus(message);
                 Listener current = listener;
-                if (current != null) current.onWatchUnavailable("RCSP initialization failed.");
+                if (current != null) current.onWatchUnavailable(message);
             } else {
                 notifyStatus("RCSP initialized. Preparing watch storage...");
             }
@@ -90,9 +93,20 @@ public final class ItimeWatchManager extends WatchOpImpl {
         return targetDevice;
     }
 
+    /**
+     * RcspOpImpl uses this transport-state check during protocol initialization.
+     * Keep it backed by Jieli's actual BluetoothManager instead of relying on
+     * the base implementation's default state.
+     */
+    @Override
+    public boolean isDeviceConnected(BluetoothDevice device) {
+        return bluetooth != null && device != null && bluetooth.isConnectedDevice(device);
+    }
+
     @Override
     public boolean sendDataToDevice(BluetoothDevice device, byte[] data) {
-        return bluetooth != null && bluetooth.sendDataToDevice(device, data);
+        return bluetooth != null && bluetooth.isConnectedDevice(device)
+                && bluetooth.sendDataToDevice(device, data);
     }
 
     private void notifyStatus(String message) {
