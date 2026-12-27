@@ -35,6 +35,8 @@ public final class ItimeBleTransport {
             UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     private static final UUID RTK_SERVICE =
             UUID.fromString("6e40ab01-b5a3-f393-e0a9-e50e24dcca9e");
+    private static final UUID RTK_WRITE =
+            UUID.fromString("6e40ab02-b5a3-f393-e0a9-e50e24dcca9e");
     private static final UUID RTK_NOTIFY =
             UUID.fromString("6e40ab03-b5a3-f393-e0a9-e50e24dcca9e");
     private static final UUID OTHER_SERVICE =
@@ -269,15 +271,22 @@ public final class ItimeBleTransport {
                 retryServiceDiscovery("GATT service discovery failed (status " + status + ").");
                 return;
             }
-            BluetoothGattService service = source.getService(JL_SERVICE);
-            if (service == null) {
-                failConnection("The official iTime Jieli service AE00 was not found.");
+            // The original iTime platform-4 transport writes through the
+            // Realtek-compatible 6E40AB01/AB02 characteristic pair, while
+            // RCSP responses arrive on the Jieli AE00/AE02 notification pair.
+            // AE01 is not the platform-4 write endpoint.
+            BluetoothGattService transportService = source.getService(RTK_SERVICE);
+            BluetoothGattService jieliService = source.getService(JL_SERVICE);
+            writeCharacteristic = transportService == null ? null
+                    : transportService.getCharacteristic(RTK_WRITE);
+            notifyCharacteristic = jieliService == null ? null
+                    : jieliService.getCharacteristic(JL_NOTIFY);
+            if (writeCharacteristic == null) {
+                failConnection("The original iTime write characteristic 6E40AB02 was not found.");
                 return;
             }
-            writeCharacteristic = service.getCharacteristic(JL_WRITE);
-            notifyCharacteristic = service.getCharacteristic(JL_NOTIFY);
-            if (writeCharacteristic == null || notifyCharacteristic == null) {
-                failConnection("The iTime Jieli service is missing AE01 or AE02.");
+            if (notifyCharacteristic == null) {
+                failConnection("The Jieli RCSP notification characteristic AE02 was not found.");
                 return;
             }
             stage = "enable-notifications";
