@@ -2,12 +2,15 @@ package com.bloxywave.itimeextra;
 
 import android.bluetooth.BluetoothDevice;
 
-import com.jieli.bluetooth_connect.impl.BluetoothManager;
 import com.jieli.jl_rcsp.constant.StateCode;
 import com.jieli.jl_rcsp.impl.WatchOpImpl;
 import com.jieli.jl_rcsp.interfaces.watch.OnWatchCallback;
 
-/** Minimal RCSP watch endpoint used only for music file transfer. */
+/**
+ * iTime watch protocol endpoint. The BLE transport is supplied by the
+ * official-iTime-style GATT implementation; WatchOpImpl owns RCSP parsing,
+ * authentication, and watch-system initialization.
+ */
 public final class ItimeWatchManager extends WatchOpImpl {
     public interface Listener {
         void onStatus(String message);
@@ -15,42 +18,31 @@ public final class ItimeWatchManager extends WatchOpImpl {
         void onWatchUnavailable(String message);
     }
 
-    private final BluetoothManager bluetooth;
+    private final ItimeBleTransport transport;
     private volatile BluetoothDevice targetDevice;
     private volatile Listener listener;
     private volatile boolean watchReady;
-    private volatile Diagnostics diagnostics;
-
-    public interface Diagnostics {
-        int getBleNotificationsSeen();
-        int getBleNotificationsMatched();
-        int getAuthPacketsSent();
-        int getAuthPacketsReceived();
-        int getRcspPacketsReceived();
-        String getLastNotificationUuid();
-    }
-
-    public void setDiagnostics(Diagnostics diagnostics) {
-        this.diagnostics = diagnostics;
-    }
 
     private final OnWatchCallback watchCallback = new OnWatchCallback() {
         @Override
         public void onRcspInit(BluetoothDevice device, boolean initialized) {
             if (!initialized) {
                 watchReady = false;
-                boolean transportConnected = device != null && isDeviceConnected(device);
-                String message = "RCSP protocol initialization failed (Bluetooth transport connected: "
-                        + transportConnected + ")."
-                        + " BLE notifications=" + (diagnostics == null ? "n/a" : diagnostics.getBleNotificationsSeen())
-                        + ", matching=" + (diagnostics == null ? "n/a" : diagnostics.getBleNotificationsMatched())
-                        + ", auth TX=" + (diagnostics == null ? "n/a" : diagnostics.getAuthPacketsSent())
-                        + ", auth RX=" + (diagnostics == null ? "n/a" : diagnostics.getAuthPacketsReceived())
-                        + ", RCSP RX=" + (diagnostics == null ? "n/a" : diagnostics.getRcspPacketsReceived())
-                        + ", last UUID=" + (diagnostics == null ? "n/a" : diagnostics.getLastNotificationUuid()) + ".";
+                String message = "RCSP protocol initialization failed. "
+                        + "BLE stage=" + transport.getStage()
+                        + ", MTU=" + transport.getNegotiatedMtu()
+                        + ", data block=" + transport.getDataBlockSize()
+                        + ", notifications RX=" + transport.getNotificationsReceived()
+                        + ", writes accepted=" + transport.getWritesAccepted()
+                        + ", writes completed=" + transport.getWritesCompleted()
+                        + ", last GATT status=" + transport.getLastGattStatus()
+                        + ", transport error=" + transport.getLastError() + ".";
                 notifyStatus(message);
                 Listener current = listener;
                 if (current != null) current.onWatchUnavailable(message);
+                // Match the official iTime WatchManager: a failed RCSP init
+                // is not left as a half-connected session.
+                transport.disconnect();
             } else {
                 notifyStatus("RCSP initialized. Preparing watch storage...");
             }
@@ -68,13 +60,14 @@ public final class ItimeWatchManager extends WatchOpImpl {
                 notifyStatus(message);
                 Listener current = listener;
                 if (current != null) current.onWatchUnavailable(message);
+                transport.disconnect();
             }
         }
     };
 
-    public ItimeWatchManager(BluetoothManager bluetooth) {
+    public ItimeWatchManager(ItimeBleTransport transport) {
         super(FUNC_WATCH);
-        this.bluetooth = bluetooth;
+        this.transport = transport;
         registerOnWatchCallback(watchCallback);
     }
 
@@ -82,11 +75,19 @@ public final class ItimeWatchManager extends WatchOpImpl {
         this.listener = listener;
     }
 
-    public void onAuthenticated(BluetoothDevice device) {
+    /** Called only after AE02 notification setup and MTU negotiation succeed. */
+    public void onTransportReady(BluetoothDevice device) {
+        if (device == null) return;
         targetDevice = device;
         watchReady = false;
         notifyBtDeviceConnection(device, StateCode.CONNECTION_OK);
-        notifyStatus("Authentication accepted. Initializing watch services...");
+        notifyStatus("Official iTime BLE transport is ready. Initializing RCSP...");
+    }
+
+    public void onTransportConnecting(BluetoothDevice device) {
+        if (device != null) {
+            notifyBtDeviceConnection(device, StateCode.CONNECTION_CONNECTING);
+        }
     }
 
     public void onDisconnected(BluetoothDevice device) {
@@ -100,12 +101,15 @@ public final class ItimeWatchManager extends WatchOpImpl {
         notifyStatus("Watch disconnected.");
     }
 
-    public boolean isReady() {
-        return targetDevice != null && watchReady && isRcspInit() && isWatchSystemOk();
+    public void onReceiveData(BluetoothDevice device, byte[] data) {
+        if (device == null || data == null || data.length == 0) return;
+        if (targetDevice == null || targetDevice.equals(device)) {
+            notifyReceiveDeviceData(device, data);
+        }
     }
 
-    public BluetoothDevice getTargetDevice() {
-        return targetDevice;
+    public boolean isReady() {
+        return targetDevice != null && watchReady && isRcspInit() && isWatchSystemOk();
     }
 
     @Override
@@ -113,20 +117,14 @@ public final class ItimeWatchManager extends WatchOpImpl {
         return targetDevice;
     }
 
-    /**
-     * RcspOpImpl uses this transport-state check during protocol initialization.
-     * Keep it backed by Jieli's actual BluetoothManager instead of relying on
-     * the base implementation's default state.
-     */
     @Override
     public boolean isDeviceConnected(BluetoothDevice device) {
-        return bluetooth != null && device != null && bluetooth.isConnectedDevice(device);
+        return transport != null && transport.isConnected(device);
     }
 
     @Override
     public boolean sendDataToDevice(BluetoothDevice device, byte[] data) {
-        return bluetooth != null && bluetooth.isConnectedDevice(device)
-                && bluetooth.sendDataToDevice(device, data);
+        return transport != null && transport.sendData(device, data);
     }
 
     private void notifyStatus(String message) {
