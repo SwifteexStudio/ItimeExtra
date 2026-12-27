@@ -29,6 +29,12 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.jieli.bluetooth_connect.bean.BluetoothOption;
+import com.jieli.bluetooth_connect.bean.ErrorInfo;
+import com.jieli.bluetooth_connect.constant.BluetoothConstant;
+import com.jieli.bluetooth_connect.impl.BluetoothCore;
+import com.jieli.bluetooth_connect.impl.BluetoothManager;
+import com.jieli.bluetooth_connect.interfaces.callback.BluetoothEventCallback;
 import com.jieli.jl_filebrowse.FileBrowseManager;
 import com.jieli.jl_filebrowse.bean.SDCardBean;
 
@@ -59,6 +65,43 @@ public final class MainActivity extends Activity {
     private static final UUID UUID_CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
     private BluetoothAdapter bluetoothAdapter;
+    private BluetoothManager jieliBluetoothManager;
+    private BluetoothOption jieliBluetoothOption;
+    private final BluetoothEventCallback jieliBluetoothCallback = new BluetoothEventCallback() {
+        @Override
+        public void onConnection(BluetoothDevice device, int status) {
+            runOnUiThread(() -> {
+                log("Jieli transport connection status: " + status);
+                if (status == BluetoothConstant.CONNECT_STATE_CONNECTED) {
+                    connectedDevice = device;
+                    connectionText.setText("Bluetooth transport connected. Authenticating RCSP...");
+                    watchBridge.attach(device, MainActivity.this::sendJieliData);
+                } else if (status == BluetoothConstant.CONNECT_STATE_DISCONNECT) {
+                    if (watchBridge != null) watchBridge.detach(device);
+                    connectedDevice = null;
+                    connectionText.setText("Disconnected");
+                    storageText.setText("Watch storage: not connected");
+                    playerText.setText("Player: not connected");
+                }
+            });
+        }
+
+        @Override
+        public void onBleDataNotification(BluetoothDevice device, UUID serviceUuid,
+                                          UUID characteristicUuid, byte[] data) {
+            if (data == null || jieliBluetoothOption == null) return;
+            if (jieliBluetoothOption.getBleServiceUUID().equals(serviceUuid) &&
+                    jieliBluetoothOption.getBleNotificationUUID().equals(characteristicUuid)) {
+                log("RCSP RX: " + toHex(data));
+                watchBridge.receive(device, data);
+            }
+        }
+
+        @Override
+        public void onError(ErrorInfo error) {
+            runOnUiThread(() -> log("Jieli Bluetooth transport error: " + error));
+        }
+    };
     private BluetoothGatt gatt;
     private BluetoothDevice connectedDevice;
     private BluetoothGattCharacteristic jieliWriteCharacteristic;
@@ -215,6 +258,13 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         BluetoothManager manager = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
         bluetoothAdapter = manager == null ? null : manager.getAdapter();
+        // Use Jieli's transport instead of writing raw GATT packets. It owns
+        // BLE framing, MTU negotiation and RCSP notification delivery.
+        jieliBluetoothOption = BluetoothOption.createDefaultOption()
+                .setNeedChangeBleMtu(true).setMtu(247).setUseMultiDevice(false);
+        if (!BluetoothCore.isInit()) BluetoothCore.init(this, jieliBluetoothOption);
+        jieliBluetoothManager = BluetoothManager.getInstance();
+        jieliBluetoothManager.registerBluetoothCallback(jieliBluetoothCallback);
         watchBridge = new JieliWatchBridge();
         watchBridge.setListener(new JieliWatchBridge.Listener() {
             @Override
@@ -404,9 +454,14 @@ public final class MainActivity extends Activity {
         try {
             BluetoothDevice device = bluetoothAdapter.getRemoteDevice(WATCH_ADDRESS);
             closeGatt();
-            connectionText.setText("Connecting to iTime...");
-            log("Connecting to saved iTime device " + WATCH_ADDRESS);
-            gatt = device.connectGatt(this, false, gattCallback, BluetoothDevice.TRANSPORT_LE);
+            connectionText.setText("Connecting through Jieli Bluetooth transport...");
+            log("Connecting to saved iTime device through Jieli transport: " + WATCH_ADDRESS);
+            boolean started = jieliBluetoothManager.connectBtDevice(
+                    device, BluetoothConstant.PROTOCOL_TYPE_BLE);
+            if (!started) {
+                connectionText.setText("Jieli transport could not start connection.");
+                log("Jieli BluetoothManager rejected the connection request.");
+            }
         } catch (IllegalArgumentException | SecurityException error) {
             log("Could not connect: " + error.getMessage());
         }
@@ -538,18 +593,10 @@ public final class MainActivity extends Activity {
     }
 
     private boolean sendJieliData(BluetoothDevice device, byte[] data) {
-        if (data == null || data.length == 0 || gatt == null || jieliWriteCharacteristic == null) return false;
-        int chunkSize = Math.max(20, Math.min(244, mtu - 3));
-        synchronized (writeQueue) {
-            for (int offset = 0; offset < data.length; offset += chunkSize) {
-                int length = Math.min(chunkSize, data.length - offset);
-                byte[] chunk = new byte[length];
-                System.arraycopy(data, offset, chunk, 0, length);
-                writeQueue.add(chunk);
-            }
-        }
-        mainHandler.post(this::writeNextChunk);
-        return true;
+        if (device == null || data == null || data.length == 0 || jieliBluetoothManager == null) return false;
+        boolean accepted = jieliBluetoothManager.sendDataToDevice(device, data);
+        log("Jieli transport TX: " + data.length + " bytes, accepted=" + accepted);
+        return accepted;
     }
 
     private void writeNextChunk() {
@@ -759,27 +806,26 @@ public final class MainActivity extends Activity {
     private void closeGatt() {
         stopScan();
         if (transferManager != null) transferManager.cancel();
-        BluetoothGatt current = gatt;
         BluetoothDevice device = connectedDevice;
-        gatt = null;
         connectedDevice = null;
-        if (watchBridge != null && device != null) watchBridge.detach(device);
-        if (current != null) {
+        if (device != null && jieliBluetoothManager != null) {
             try {
-                current.disconnect();
-                current.close();
+                jieliBluetoothManager.disconnectBtDevice(device);
             } catch (SecurityException ignored) {}
+            if (watchBridge != null) watchBridge.detach(device);
         }
+        gatt = null;
         jieliWriteCharacteristic = null;
         jieliNotifyCharacteristic = null;
         sdkAttachStarted = false;
         synchronized (writeQueue) {
             writeQueue.clear();
             writeInFlight = false;
+            writeGeneration++;
         }
         connectionText.setText("Disconnected");
         storageText.setText("Watch storage: not connected");
-        log("GATT connection closed.");
+        log("Jieli Bluetooth transport disconnected.");
     }
 
     private void showDiagnostics() {
@@ -820,7 +866,11 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         closeGatt();
+        if (jieliBluetoothManager != null) {
+            jieliBluetoothManager.unregisterBluetoothCallback(jieliBluetoothCallback);
+        }
         if (watchBridge != null) watchBridge.release();
+        if (BluetoothCore.isInit()) BluetoothCore.getInstance().release();
         super.onDestroy();
     }
 }
