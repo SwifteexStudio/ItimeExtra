@@ -19,6 +19,20 @@ public final class ItimeWatchManager extends WatchOpImpl {
     private volatile BluetoothDevice targetDevice;
     private volatile Listener listener;
     private volatile boolean watchReady;
+    private volatile Diagnostics diagnostics;
+
+    public interface Diagnostics {
+        int getBleNotificationsSeen();
+        int getBleNotificationsMatched();
+        int getAuthPacketsSent();
+        int getAuthPacketsReceived();
+        int getRcspPacketsReceived();
+        String getLastNotificationUuid();
+    }
+
+    public void setDiagnostics(Diagnostics diagnostics) {
+        this.diagnostics = diagnostics;
+    }
 
     private final OnWatchCallback watchCallback = new OnWatchCallback() {
         @Override
@@ -27,7 +41,13 @@ public final class ItimeWatchManager extends WatchOpImpl {
                 watchReady = false;
                 boolean transportConnected = device != null && isDeviceConnected(device);
                 String message = "RCSP protocol initialization failed (Bluetooth transport connected: "
-                        + transportConnected + ").";
+                        + transportConnected + ")."
+                        + " BLE notifications=" + (diagnostics == null ? "n/a" : diagnostics.getBleNotificationsSeen())
+                        + ", matching=" + (diagnostics == null ? "n/a" : diagnostics.getBleNotificationsMatched())
+                        + ", auth TX=" + (diagnostics == null ? "n/a" : diagnostics.getAuthPacketsSent())
+                        + ", auth RX=" + (diagnostics == null ? "n/a" : diagnostics.getAuthPacketsReceived())
+                        + ", RCSP RX=" + (diagnostics == null ? "n/a" : diagnostics.getRcspPacketsReceived())
+                        + ", last UUID=" + (diagnostics == null ? "n/a" : diagnostics.getLastNotificationUuid()) + ".";
                 notifyStatus(message);
                 Listener current = listener;
                 if (current != null) current.onWatchUnavailable(message);
