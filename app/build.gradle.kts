@@ -29,6 +29,7 @@ android {
 dependencies {
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
     implementation("com.google.code.gson:gson:2.13.1")
+    implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.annotation:annotation:1.9.1")
     implementation("androidx.core:core:1.16.0")
 }
