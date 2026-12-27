@@ -4,7 +4,7 @@ plugins {
 
 android {
     namespace = "com.bloxywave.itimeextra"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.bloxywave.itimeextra"
