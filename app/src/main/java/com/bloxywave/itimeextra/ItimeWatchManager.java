@@ -1,6 +1,7 @@
 package com.bloxywave.itimeextra;
 
 import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
 
 import com.jieli.jl_rcsp.constant.StateCode;
 import com.jieli.jl_rcsp.impl.WatchOpImpl;
@@ -28,21 +29,10 @@ public final class ItimeWatchManager extends WatchOpImpl {
         public void onRcspInit(BluetoothDevice device, boolean initialized) {
             if (!initialized) {
                 watchReady = false;
-                String message = "RCSP protocol initialization failed. "
-                        + "BLE stage=" + transport.getStage()
-                        + ", MTU=" + transport.getNegotiatedMtu()
-                        + ", data block=" + transport.getDataBlockSize()
-                        + ", notifications RX=" + transport.getNotificationsReceived()
-                        + ", writes accepted=" + transport.getWritesAccepted()
-                        + ", writes completed=" + transport.getWritesCompleted()
-                        + ", last GATT status=" + transport.getLastGattStatus()
-                        + ", transport error=" + transport.getLastError() + ".";
-                notifyStatus(message);
-                Listener current = listener;
-                if (current != null) current.onWatchUnavailable(message);
-                // Match the official iTime WatchManager: a failed RCSP init
-                // is not left as a half-connected session.
-                transport.disconnect();
+                // The official WatchOpImpl callback treats false as a non-ready
+                // state and waits for a later successful callback. Do not tear
+                // down BLE here: authentication may still be in progress.
+                notifyStatus("RCSP initialization is not complete yet. Keeping the BLE session alive for authentication.");
             } else {
                 notifyStatus("RCSP initialized. Preparing watch storage...");
             }
@@ -80,7 +70,13 @@ public final class ItimeWatchManager extends WatchOpImpl {
         if (device == null) return;
         targetDevice = device;
         watchReady = false;
+        // Match the original iTime app: notify the Jieli operation layer of
+        // the connected device, then forward the negotiated GATT MTU.
         notifyBtDeviceConnection(device, StateCode.CONNECTION_OK);
+        BluetoothGatt gatt = transport.getBluetoothGatt();
+        if (gatt != null) {
+            onMtuChanged(gatt, transport.getNegotiatedMtu(), BluetoothGatt.GATT_SUCCESS);
+        }
         notifyStatus("Official iTime BLE transport is ready. Initializing RCSP...");
     }
 
