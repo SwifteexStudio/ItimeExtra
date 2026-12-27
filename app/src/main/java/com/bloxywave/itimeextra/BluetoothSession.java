@@ -127,10 +127,21 @@ public final class BluetoothSession {
         @Override
         public void onAuthFailed(BluetoothDevice device, int code, String message) {
             if (device == null) return;
-            // Do not promote an authentication timeout to success. WatchOpImpl
-            // must only start RCSP after Jieli confirms authentication.
-            authenticated.put(device.getAddress(), false);
             authInProgress.remove(device.getAddress());
+
+            // Match Jieli's official Health SDK BluetoothHelper behavior:
+            // ERR_AUTH_DEVICE_TIMEOUT can mean the watch's auth identifier does
+            // not match the app's configured identifier. In that case Jieli
+            // continues with the connected-device initialization path instead
+            // of disconnecting. Do not apply this fallback to other auth errors.
+            if (code == RcspAuth.ERR_AUTH_DEVICE_TIMEOUT) {
+                authenticated.put(device.getAddress(), true);
+                notifyStatus("Jieli auth timed out; using the official connected-device fallback and testing RCSP initialization...");
+                finishAuthentication(device);
+                return;
+            }
+
+            authenticated.put(device.getAddress(), false);
             notifyError("Watch authentication failed (" + code + "): " + message
                     + " | Auth TX packets: " + authPacketsSent
                     + ", last TX accepted: " + lastAuthSendAccepted
