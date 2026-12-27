@@ -201,7 +201,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     connectionText.setText("Watch ready. Jieli music transfer enabled.");
                     refreshStorageStatus();
-                    watchBridge.requestMusicInfo();
+                    if (gatt != null) readNextCharacteristic(gatt);
                 });
             }
 
@@ -482,9 +482,13 @@ public final class MainActivity extends Activity {
         if (sdkAttachStarted) return;
         sdkAttachStarted = true;
         BluetoothDevice device = bluetoothGatt.getDevice();
-        watchBridge.attach(device, this::sendJieliData);
         connectionText.setText("Bluetooth connected. Authenticating watch...");
-        readNextCharacteristic(bluetoothGatt);
+        watchBridge.attach(device, this::sendJieliData);
+        mainHandler.postDelayed(() -> {
+            if (gatt == bluetoothGatt && !watchBridge.isReady()) {
+                log("Watch initialization still pending. Check RCSP and notification logs above.");
+            }
+        }, 20000);
     }
 
     private void readNextCharacteristic(BluetoothGatt bluetoothGatt) {
@@ -546,7 +550,7 @@ public final class MainActivity extends Activity {
             }
             writeInFlight = false;
             writeNextChunk();
-        }, 5);
+        }, 20);
     }
 
     private void handleCharacteristicValue(BluetoothGattCharacteristic characteristic, byte[] value) {
