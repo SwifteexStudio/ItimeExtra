@@ -207,11 +207,12 @@ public final class ItimeBleTransport {
         // Match the official iTime BLESend payload calculation.
         if (chunkSize > 128) chunkSize -= 6;
         if (chunkSize < 20) chunkSize = 20;
+        final int packetSize = chunkSize;
 
         final byte[] copy = Arrays.copyOf(data, data.length);
         handler.post(() -> {
-            for (int offset = 0; offset < copy.length; offset += chunkSize) {
-                int count = Math.min(chunkSize, copy.length - offset);
+            for (int offset = 0; offset < copy.length; offset += packetSize) {
+                int count = Math.min(packetSize, copy.length - offset);
                 writeQueue.offer(Arrays.copyOfRange(copy, offset, offset + count));
             }
             if (!writeInFlight) writeNext();
