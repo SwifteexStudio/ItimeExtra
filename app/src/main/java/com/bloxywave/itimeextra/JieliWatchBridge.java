@@ -37,6 +37,11 @@ public final class JieliWatchBridge extends WatchOpImpl {
     private final RcspAuth rcspAuth;
     private final OnWatchCallback watchCallback = new OnWatchCallback() {
         @Override
+        public void onRcspInit(BluetoothDevice device, boolean initialized) {
+            notifyStatus("RCSP initialization: " + (initialized ? "success" : "failed"));
+        }
+
+        @Override
         public void onWatchSystemInit(int code) {
             if (code == 0) {
                 Listener current = listener;
@@ -83,10 +88,6 @@ public final class JieliWatchBridge extends WatchOpImpl {
 
             @Override
             public void onAuthFailed(BluetoothDevice device, int code, String message) {
-                if (device != null && code == RcspAuth.ERR_AUTH_DEVICE_TIMEOUT) {
-                    onAuthSuccess(device);
-                    return;
-                }
                 if (device != null) authResults.put(device.getAddress(), false);
                 notifyStatus("Watch authentication failed (" + code + "): " + message);
             }
