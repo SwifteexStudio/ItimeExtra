@@ -1,0 +1,320 @@
+package com.bloxywave.itimeextra;
+
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.os.Handler;
+import android.os.Looper;
+
+import com.jieli.bluetooth_connect.bean.BluetoothOption;
+import com.jieli.bluetooth_connect.bean.ErrorInfo;
+import com.jieli.bluetooth_connect.constant.BluetoothConstant;
+import com.jieli.bluetooth_connect.impl.BluetoothCore;
+import com.jieli.bluetooth_connect.impl.BluetoothManager;
+import com.jieli.bluetooth_connect.interfaces.callback.BluetoothEventCallback;
+import com.jieli.jl_rcsp.impl.RcspAuth;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+/** Owns the single Jieli Bluetooth transport and its single RCSP authentication flow. */
+public final class BluetoothSession {
+    public interface Listener {
+        void onStatus(String message);
+        void onReady();
+        void onError(String message);
+    }
+
+    private static final long MTU_TIMEOUT_MS = 5000L;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Map<String, Boolean> authenticated = new HashMap<>();
+    private Listener listener;
+    private BluetoothOption option;
+    private BluetoothManager bluetooth;
+    private RcspAuth auth;
+    private ItimeWatchManager watch;
+    private BluetoothDevice mtuWaitingDevice;
+    private Runnable mtuTimeout;
+    private boolean released;
+
+    private final BluetoothEventCallback bluetoothCallback = new BluetoothEventCallback() {
+        @Override
+        public void onConnection(BluetoothDevice device, int status) {
+            if (device == null) return;
+            if (status == BluetoothConstant.CONNECT_STATE_CONNECTED) {
+                handleConnected(device);
+            } else if (status == BluetoothConstant.CONNECT_STATE_DISCONNECT) {
+                handler.post(() -> {
+                    authenticated.remove(device.getAddress());
+                    auth.stopAuth(device, false);
+                    stopMtuWait();
+                    if (watch != null) watch.onDisconnected(device);
+                    notifyStatus("Disconnected from " + safeName(device) + ".");
+                });
+            }
+        }
+
+        @Override
+        public void onBleDataNotification(BluetoothDevice device, UUID serviceUuid,
+                                          UUID characteristicUuid, byte[] data) {
+            if (device == null || data == null || option == null) return;
+            if (option.getBleServiceUUID().equals(serviceUuid)
+                    && option.getBleNotificationUUID().equals(characteristicUuid)) {
+                handleRawData(device, data);
+            }
+        }
+
+        @Override
+        public void onSppDataNotification(BluetoothDevice device, UUID sppUuid, byte[] data) {
+            if (device == null || data == null || option == null) return;
+            if (option.getSppUUID().equals(sppUuid)) handleRawData(device, data);
+        }
+
+        @Override
+        public void onBleDataBlockChanged(BluetoothDevice device, int block, int status) {
+            if (device == null || mtuWaitingDevice == null
+                    || !device.equals(mtuWaitingDevice)) return;
+            if (status == android.bluetooth.BluetoothGatt.GATT_SUCCESS) {
+                stopMtuWait();
+                notifyWatchConnected(device);
+            }
+        }
+
+        @Override
+        public void onError(ErrorInfo error) {
+            notifyError("Jieli Bluetooth error: " + error);
+        }
+    };
+
+    private final RcspAuth.OnRcspAuthListener authListener = new RcspAuth.OnRcspAuthListener() {
+        @Override
+        public void onInitResult(boolean initialized) {
+            notifyStatus(initialized ? "Jieli authentication module initialized."
+                    : "Jieli authentication module failed to initialize.");
+        }
+
+        @Override
+        public void onAuthSuccess(BluetoothDevice device) {
+            if (device == null) return;
+            authenticated.put(device.getAddress(), true);
+            notifyStatus("Watch authenticated. Negotiating BLE transfer size...");
+            finishAuthentication(device);
+        }
+
+        @Override
+        public void onAuthFailed(BluetoothDevice device, int code, String message) {
+            if (device == null) return;
+            // This is the official Jieli Health compatibility behavior for devices
+            // that do not answer the optional authentication exchange.
+            if (code == RcspAuth.ERR_AUTH_DEVICE_TIMEOUT) {
+                onAuthSuccess(device);
+                return;
+            }
+            authenticated.put(device.getAddress(), false);
+            notifyError("Watch authentication failed (" + code + "): " + message);
+            if (bluetooth != null) bluetooth.disconnectBtDevice(device);
+        }
+    };
+
+    public void initialize(android.content.Context context, Listener listener) {
+        if (bluetooth != null) {
+            this.listener = listener;
+            return;
+        }
+        this.listener = listener;
+        released = false;
+        option = BluetoothOption.createDefaultOption()
+                .setPriority(BluetoothConstant.PROTOCOL_TYPE_BLE)
+                .setScanFilterData("")
+                .setNeedChangeBleMtu(true)
+                .setMtu(BluetoothConstant.BLE_MTU_MAX)
+                .setUseMultiDevice(false);
+        try {
+            if (!BluetoothCore.isInit()) {
+                BluetoothCore.init(context.getApplicationContext(), option);
+            }
+            bluetooth = BluetoothManager.getInstance();
+            if (bluetooth == null) throw new IllegalStateException("Jieli Bluetooth manager is unavailable.");
+            watch = new ItimeWatchManager(bluetooth);
+            watch.setListener(new ItimeWatchManager.Listener() {
+                @Override
+                public void onStatus(String message) {
+                    notifyStatus(message);
+                }
+
+                @Override
+                public void onWatchReady() {
+                    Listener current = BluetoothSession.this.listener;
+                    if (current != null) current.onReady();
+                }
+
+                @Override
+                public void onWatchUnavailable(String message) {
+                    notifyError(message);
+                }
+            });
+            auth = new RcspAuth(this::sendDataToDevice, authListener);
+            bluetooth.registerBluetoothCallback(bluetoothCallback);
+            notifyStatus("Jieli Bluetooth transport initialized.");
+        } catch (RuntimeException | LinkageError error) {
+            release();
+            throw error;
+        }
+    }
+
+    public boolean connectSavedWatch(String address) {
+        if (bluetooth == null || released) {
+            notifyError("Bluetooth session is not initialized.");
+            return false;
+        }
+        try {
+            BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+            if (adapter == null || !adapter.isEnabled()) {
+                notifyError("Turn on Bluetooth first.");
+                return false;
+            }
+            BluetoothDevice device = adapter.getRemoteDevice(address);
+            notifyStatus("Connecting to iTime watch " + address + "...");
+            boolean started = bluetooth.connectBtDevice(device, BluetoothConstant.PROTOCOL_TYPE_BLE);
+            if (!started && !bluetooth.isConnectedDevice(device)) {
+                notifyError("The Bluetooth connection could not be started.");
+                return false;
+            }
+            if (bluetooth.isConnectedDevice(device)) handleConnected(device);
+            return true;
+        } catch (IllegalArgumentException error) {
+            notifyError("The saved watch address is invalid: " + address);
+            return false;
+        } catch (SecurityException error) {
+            notifyError("Bluetooth permission is missing.");
+            return false;
+        }
+    }
+
+    public void disconnect() {
+        BluetoothDevice device = bluetooth == null ? null : bluetooth.getConnectedDevice();
+        if (device != null) bluetooth.disconnectBtDevice(device);
+        else notifyStatus("No connected watch.");
+    }
+
+    public ItimeWatchManager getWatchManager() {
+        return watch;
+    }
+
+    public boolean isReady() {
+        return watch != null && watch.isReady();
+    }
+
+    private void handleConnected(BluetoothDevice device) {
+        handler.post(() -> {
+            if (auth == null || bluetooth == null) return;
+            notifyStatus("Bluetooth connected. Authenticating watch...");
+            if (Boolean.TRUE.equals(authenticated.get(device.getAddress()))) {
+                finishAuthentication(device);
+                return;
+            }
+            auth.stopAuth(device, false);
+            boolean started = auth.startAuth(device);
+            if (!started) {
+                notifyError("Jieli authentication could not be started.");
+                bluetooth.disconnectBtDevice(device);
+            }
+        });
+    }
+
+    private void handleRawData(BluetoothDevice device, byte[] data) {
+        Boolean isAuthenticated = authenticated.get(device.getAddress());
+        if (isAuthenticated == null || !isAuthenticated) {
+            if (auth != null) auth.handleAuthData(device, data);
+        } else if (watch != null) {
+            watch.notifyReceiveDeviceData(device, data);
+        }
+    }
+
+    private void finishAuthentication(BluetoothDevice device) {
+        if (bluetooth == null || watch == null) return;
+        int currentMtu = bluetooth.getBleMtu(device);
+        int requestedMtu = bluetooth.getBluetoothOption().getMtu();
+        if (bluetooth.isConnectedBLEDevice(device) && currentMtu != requestedMtu) {
+            boolean requested = bluetooth.requestBleMtu(device, requestedMtu);
+            if (requested) {
+                stopMtuWait();
+                mtuWaitingDevice = device;
+                mtuTimeout = () -> {
+                    if (bluetooth != null && bluetooth.isConnectedDevice(device)) {
+                        stopMtuWait();
+                        notifyWatchConnected(device);
+                    } else {
+                        notifyError("Bluetooth disconnected while negotiating MTU.");
+                    }
+                };
+                handler.postDelayed(mtuTimeout, MTU_TIMEOUT_MS);
+                return;
+            }
+        }
+        notifyWatchConnected(device);
+    }
+
+    private void notifyWatchConnected(BluetoothDevice device) {
+        if (watch == null) return;
+        watch.onAuthenticated(device);
+        notifyStatus("Authenticated. Initializing watch services...");
+    }
+
+    private void stopMtuWait() {
+        if (mtuTimeout != null) handler.removeCallbacks(mtuTimeout);
+        mtuTimeout = null;
+        mtuWaitingDevice = null;
+    }
+
+    private boolean sendDataToDevice(BluetoothDevice device, byte[] data) {
+        return bluetooth != null && bluetooth.sendDataToDevice(device, data);
+    }
+
+    private String safeName(BluetoothDevice device) {
+        try {
+            String name = device.getName();
+            return name == null || name.trim().isEmpty() ? device.getAddress() : name;
+        } catch (SecurityException error) {
+            return device.getAddress();
+        }
+    }
+
+    private void notifyStatus(String message) {
+        Listener current = listener;
+        if (current != null) current.onStatus(message);
+    }
+
+    private void notifyError(String message) {
+        Listener current = listener;
+        if (current != null) current.onError(message);
+    }
+
+    public void release() {
+        if (released) return;
+        released = true;
+        stopMtuWait();
+        handler.removeCallbacksAndMessages(null);
+        if (bluetooth != null) {
+            try {
+                bluetooth.unregisterBluetoothCallback(bluetoothCallback);
+            } catch (RuntimeException ignored) {
+            }
+        }
+        if (auth != null) {
+            auth.removeListener(authListener);
+            auth.destroy();
+            auth = null;
+        }
+        if (watch != null) {
+            watch.release();
+            watch = null;
+        }
+        authenticated.clear();
+        if (BluetoothCore.isInit()) {
+            BluetoothCore.getInstance().release();
+        }
+        bluetooth = null;
+    }
+}
