@@ -8,6 +8,7 @@ import android.bluetooth.BluetoothDevice;
 
 import com.jieli.jl_filebrowse.FileBrowseManager;
 import com.jieli.jl_filebrowse.bean.SDCardBean;
+import com.jieli.jl_filebrowse.util.DeviceChoseUtil;
 import com.jieli.jl_rcsp.constant.StateCode;
 import com.jieli.jl_rcsp.interfaces.IHandleResult;
 import com.jieli.jl_rcsp.interfaces.OnOperationCallback;
@@ -75,10 +76,20 @@ public final class MusicTransferManager {
             return;
         }
 
+        // Match Jieli Health's official music workflow: use its selected target
+        // storage instead of assuming the first online device is the music target.
+        SDCardBean selectedStorage = DeviceChoseUtil.getTargetDev();
+        if (selectedStorage == null || !online.contains(selectedStorage)) {
+            listener.onError("The watch is connected, but Jieli has not selected an online music storage target.");
+            return;
+        }
+
         cancel();
         this.listener = listener;
         this.tracks = new ArrayList<>(selected);
-        this.targetStorage = online.get(0);
+        this.targetStorage = selectedStorage;
+        notifyStatus("Using watch music storage (device handler " +
+                targetStorage.getDevHandler() + ").");
         this.index = 0;
         this.batch = tracks.size() > 1;
         this.cancelled = false;
