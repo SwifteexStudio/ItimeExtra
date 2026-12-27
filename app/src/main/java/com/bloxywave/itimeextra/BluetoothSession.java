@@ -45,6 +45,7 @@ public final class BluetoothSession {
     private String lastFailure;
     private int authPacketsSent;
     private int authPacketsReceived;
+    private int rcspPacketsReceived;
     private int bleNotificationsSeen;
     private int bleNotificationsMatched;
     private boolean lastAuthSendAccepted;
@@ -174,7 +175,7 @@ public final class BluetoothSession {
                 // Match Jieli's documented WatchOpImpl transport setup:
                 // authenticate explicitly, then negotiate the BLE data block.
                 .setMtu(509)
-                .setNeedChangeBleMtu(false)
+                .setNeedChangeBleMtu(true)
                 .setUseDeviceAuth(true)
                 .setUseMultiDevice(false)
                 .setReconnect(false);
@@ -228,6 +229,7 @@ public final class BluetoothSession {
             authInProgress.remove(address);
             authPacketsSent = 0;
             authPacketsReceived = 0;
+            rcspPacketsReceived = 0;
             bleNotificationsSeen = 0;
             bleNotificationsMatched = 0;
             lastAuthSendAccepted = false;
@@ -291,6 +293,7 @@ public final class BluetoothSession {
             authPacketsReceived++;
             if (auth != null) auth.handleAuthData(device, data);
         } else if (watch != null) {
+            rcspPacketsReceived++;
             watch.notifyReceiveDeviceData(device, data);
         }
     }
