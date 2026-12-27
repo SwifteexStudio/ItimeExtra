@@ -257,43 +257,67 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         BluetoothManager manager = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
         bluetoothAdapter = manager == null ? null : manager.getAdapter();
-        // Use Jieli's transport instead of writing raw GATT packets. It owns
-        // BLE framing, MTU negotiation and RCSP notification delivery.
-        jieliBluetoothOption = BluetoothOption.createDefaultOption()
-                .setNeedChangeBleMtu(true).setMtu(247).setUseMultiDevice(false);
-        if (!BluetoothCore.isInit()) BluetoothCore.init(this, jieliBluetoothOption);
-        jieliBluetoothManager = com.jieli.bluetooth_connect.impl.BluetoothManager.getInstance();
-        jieliBluetoothManager.registerBluetoothCallback(jieliBluetoothCallback);
-        watchBridge = new JieliWatchBridge();
-        watchBridge.setListener(new JieliWatchBridge.Listener() {
-            @Override
-            public void onStatus(String message) {
-                runOnUiThread(() -> {
-                    connectionText.setText(message);
-                    log(message);
-                    refreshStorageStatus();
-                });
-            }
-
-            @Override
-            public void onReady() {
-                runOnUiThread(() -> {
-                    connectionText.setText("Watch ready. Jieli music transfer enabled.");
-                    refreshStorageStatus();
-                    if (gatt != null) readNextCharacteristic(gatt);
-                });
-            }
-
-            @Override
-            public void onMusicInfo(String name, boolean playing, int currentMs, int totalMs) {
-                runOnUiThread(() -> playerText.setText(
-                        "Watch player: " + name + "\n" +
-                        (playing ? "Playing" : "Paused / stopped")));
-            }
-        });
-        transferManager = new MusicTransferManager(this, watchBridge);
+        // Keep startup independent from the optional Bluetooth SDK. The SDK is
+        // initialized only when the user requests a watch connection.
         buildInterface();
         requestBluetoothPermissions();
+    }
+
+    private boolean initializeJieli() {
+        if (jieliBluetoothManager != null && watchBridge != null) return true;
+        try {
+            jieliBluetoothOption = BluetoothOption.createDefaultOption()
+                    .setNeedChangeBleMtu(true).setMtu(247).setUseMultiDevice(false);
+            if (!BluetoothCore.isInit()) {
+                BluetoothCore.init(getApplicationContext(), jieliBluetoothOption);
+            }
+            jieliBluetoothManager = com.jieli.bluetooth_connect.impl.BluetoothManager.getInstance();
+            if (jieliBluetoothManager == null) {
+                throw new IllegalStateException("Jieli Bluetooth manager is unavailable.");
+            }
+            jieliBluetoothManager.registerBluetoothCallback(jieliBluetoothCallback);
+
+            watchBridge = new JieliWatchBridge();
+            watchBridge.setListener(new JieliWatchBridge.Listener() {
+                @Override
+                public void onStatus(String message) {
+                    runOnUiThread(() -> {
+                        if (connectionText != null) connectionText.setText(message);
+                        log(message);
+                        refreshStorageStatus();
+                    });
+                }
+
+                @Override
+                public void onReady() {
+                    runOnUiThread(() -> {
+                        if (connectionText != null) connectionText.setText("Watch ready. Jieli music transfer enabled.");
+                        refreshStorageStatus();
+                        if (gatt != null) readNextCharacteristic(gatt);
+                    });
+                }
+
+                @Override
+                public void onMusicInfo(String name, boolean playing, int currentMs, int totalMs) {
+                    runOnUiThread(() -> {
+                        if (playerText != null) playerText.setText(
+                                "Watch player: " + name + "\\n" +
+                                (playing ? "Playing" : "Paused / stopped"));
+                    });
+                }
+            });
+            transferManager = new MusicTransferManager(this, watchBridge);
+            log("Jieli Bluetooth SDK initialized.");
+            return true;
+        } catch (RuntimeException | LinkageError error) {
+            log("Jieli SDK initialization failed: " + error.getClass().getSimpleName()
+                    + ": " + error.getMessage());
+            connectionText.setText("Bluetooth SDK could not initialize. See diagnostics.");
+            jieliBluetoothManager = null;
+            watchBridge = null;
+            transferManager = null;
+            return false;
+        }
     }
 
     private void buildInterface() {
@@ -338,8 +362,8 @@ public final class MainActivity extends Activity {
         TextView playerHeading = section("WATCH MUSIC PLAYER");
         root.addView(playerHeading);
         root.addView(playerText);
-        root.addView(actionButton("Play / Pause on watch", v -> watchBridge.togglePlayPause()));
-        root.addView(actionButton("Refresh player status", v -> watchBridge.requestMusicInfo()));
+        root.addView(actionButton("Play / Pause on watch", v -> { if (watchBridge != null) watchBridge.togglePlayPause(); else log("Connect to the watch first."); }));
+        root.addView(actionButton("Refresh player status", v -> { if (watchBridge != null) watchBridge.requestMusicInfo(); else log("Connect to the watch first."); }));
         TextView playerHint = section("Tracks are stored in the watch's music storage. Use the watch's own Music screen to browse and play them.");
         root.addView(playerHint);
 
@@ -450,6 +474,7 @@ public final class MainActivity extends Activity {
             log("Enable Bluetooth first.");
             return;
         }
+        if (!initializeJieli()) return;
         try {
             BluetoothDevice device = bluetoothAdapter.getRemoteDevice(WATCH_ADDRESS);
             closeGatt();
@@ -773,6 +798,7 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "Choose MP3 files first.", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (transferManager == null) { Toast.makeText(this, "Connect to the watch first.", Toast.LENGTH_SHORT).show(); return; }
         transferManager.transfer(selectedTracks, new MusicTransferManager.Listener() {
             @Override
             public void onStatus(String message) {
@@ -869,7 +895,7 @@ public final class MainActivity extends Activity {
             jieliBluetoothManager.unregisterBluetoothCallback(jieliBluetoothCallback);
         }
         if (watchBridge != null) watchBridge.release();
-        if (BluetoothCore.isInit()) BluetoothCore.getInstance().release();
+        if (jieliBluetoothManager != null && BluetoothCore.isInit()) BluetoothCore.getInstance().release();
         super.onDestroy();
     }
 }
