@@ -38,6 +38,12 @@ public final class BluetoothSession {
     private Runnable mtuTimeout;
     private boolean released;
     private String lastFailure;
+    private int authPacketsSent;
+    private int authPacketsReceived;
+    private int bleNotificationsSeen;
+    private int bleNotificationsMatched;
+    private boolean lastAuthSendAccepted;
+    private String lastNotificationUuid = "none";
 
     private final BluetoothEventCallback bluetoothCallback = new BluetoothEventCallback() {
         @Override
@@ -65,8 +71,11 @@ public final class BluetoothSession {
         public void onBleDataNotification(BluetoothDevice device, UUID serviceUuid,
                                           UUID characteristicUuid, byte[] data) {
             if (device == null || data == null || option == null) return;
+            bleNotificationsSeen++;
+            lastNotificationUuid = serviceUuid + "/" + characteristicUuid;
             if (option.getBleServiceUUID().equals(serviceUuid)
                     && option.getBleNotificationUUID().equals(characteristicUuid)) {
+                bleNotificationsMatched++;
                 handleRawData(device, data);
             }
         }
@@ -114,7 +123,13 @@ public final class BluetoothSession {
             // Do not promote an authentication timeout to success. WatchOpImpl
             // must only start RCSP after Jieli confirms authentication.
             authenticated.put(device.getAddress(), false);
-            notifyError("Watch authentication failed (" + code + "): " + message);
+            notifyError("Watch authentication failed (" + code + "): " + message
+                    + " | Auth TX packets: " + authPacketsSent
+                    + ", last TX accepted: " + lastAuthSendAccepted
+                    + ", BLE notifications: " + bleNotificationsSeen
+                    + ", matching notifications: " + bleNotificationsMatched
+                    + ", auth RX packets: " + authPacketsReceived
+                    + ", last notification UUID: " + lastNotificationUuid);
             if (bluetooth != null) bluetooth.disconnectBtDevice(device);
         }
     };
@@ -182,6 +197,12 @@ public final class BluetoothSession {
             }
             BluetoothDevice device = adapter.getRemoteDevice(address);
             lastFailure = null;
+            authPacketsSent = 0;
+            authPacketsReceived = 0;
+            bleNotificationsSeen = 0;
+            bleNotificationsMatched = 0;
+            lastAuthSendAccepted = false;
+            lastNotificationUuid = "none";
             notifyStatus("Connecting to iTime watch " + address + "...");
             boolean started = bluetooth.connectBtDevice(device, BluetoothConstant.PROTOCOL_TYPE_BLE);
             if (!started && !bluetooth.isConnectedDevice(device)) {
@@ -233,6 +254,7 @@ public final class BluetoothSession {
     private void handleRawData(BluetoothDevice device, byte[] data) {
         Boolean isAuthenticated = authenticated.get(device.getAddress());
         if (isAuthenticated == null || !isAuthenticated) {
+            authPacketsReceived++;
             if (auth != null) auth.handleAuthData(device, data);
         } else if (watch != null) {
             watch.notifyReceiveDeviceData(device, data);
@@ -278,7 +300,10 @@ public final class BluetoothSession {
     }
 
     private boolean sendDataToDevice(BluetoothDevice device, byte[] data) {
-        return bluetooth != null && bluetooth.sendDataToDevice(device, data);
+        boolean accepted = bluetooth != null && bluetooth.sendDataToDevice(device, data);
+        authPacketsSent++;
+        lastAuthSendAccepted = accepted;
+        return accepted;
     }
 
     private String safeName(BluetoothDevice device) {
