@@ -36,6 +36,7 @@ public final class MainActivity extends Activity {
     private TextView diagnostics;
     private Button connectButton;
     private Button sendButton;
+    private final List<String> diagnosticLines = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -322,7 +323,17 @@ public final class MainActivity extends Activity {
     }
 
     private void setDiagnostic(String message) {
-        diagnostics.setText(message);
+        if (message == null || message.trim().isEmpty()) return;
+        String line = new java.text.SimpleDateFormat("HH:mm:ss", Locale.ROOT)
+                .format(new java.util.Date()) + "  " + message;
+        diagnosticLines.add(line);
+        while (diagnosticLines.size() > 40) diagnosticLines.remove(0);
+        StringBuilder history = new StringBuilder();
+        for (String entry : diagnosticLines) {
+            if (history.length() > 0) history.append('\n');
+            history.append(entry);
+        }
+        diagnostics.setText(history.toString());
     }
 
     private void updateControls() {
