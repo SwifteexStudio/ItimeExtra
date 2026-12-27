@@ -105,12 +105,8 @@ public final class BluetoothSession {
         @Override
         public void onAuthFailed(BluetoothDevice device, int code, String message) {
             if (device == null) return;
-            // This is the official Jieli Health compatibility behavior for devices
-            // that do not answer the optional authentication exchange.
-            if (code == RcspAuth.ERR_AUTH_DEVICE_TIMEOUT) {
-                onAuthSuccess(device);
-                return;
-            }
+            // Do not promote an authentication timeout to success. WatchOpImpl
+            // must only start RCSP after Jieli confirms authentication.
             authenticated.put(device.getAddress(), false);
             notifyError("Watch authentication failed (" + code + "): " + message);
             if (bluetooth != null) bluetooth.disconnectBtDevice(device);
@@ -127,9 +123,13 @@ public final class BluetoothSession {
         option = BluetoothOption.createDefaultOption()
                 .setPriority(BluetoothConstant.PROTOCOL_TYPE_BLE)
                 .setScanFilterData("")
-                .setNeedChangeBleMtu(true)
-                .setMtu(BluetoothConstant.BLE_MTU_MAX)
-                .setUseMultiDevice(false);
+                // Match Jieli's documented WatchOpImpl transport setup:
+                // authenticate explicitly, then negotiate the BLE data block.
+                .setMtu(509)
+                .setNeedChangeBleMtu(false)
+                .setUseDeviceAuth(true)
+                .setUseMultiDevice(false)
+                .setReconnect(false);
         try {
             if (!BluetoothCore.isInit()) {
                 BluetoothCore.init(context.getApplicationContext(), option);
@@ -236,22 +236,24 @@ public final class BluetoothSession {
         if (bluetooth == null || watch == null) return;
         int currentMtu = bluetooth.getBleMtu(device);
         int requestedMtu = bluetooth.getBluetoothOption().getMtu();
-        if (bluetooth.isConnectedBLEDevice(device) && currentMtu != requestedMtu) {
+        if (bluetooth.isConnectedBLEDevice(device) && currentMtu < requestedMtu) {
+            // Register the waiter before requesting MTU. Some Android stacks can
+            // deliver onBleDataBlockChanged immediately after the request.
+            stopMtuWait();
+            mtuWaitingDevice = device;
+            mtuTimeout = () -> {
+                if (bluetooth != null && bluetooth.isConnectedDevice(device)) {
+                    stopMtuWait();
+                    notifyWatchConnected(device);
+                } else {
+                    stopMtuWait();
+                    notifyError("Bluetooth disconnected while negotiating MTU.");
+                }
+            };
+            handler.postDelayed(mtuTimeout, MTU_TIMEOUT_MS);
             boolean requested = bluetooth.requestBleMtu(device, requestedMtu);
-            if (requested) {
-                stopMtuWait();
-                mtuWaitingDevice = device;
-                mtuTimeout = () -> {
-                    if (bluetooth != null && bluetooth.isConnectedDevice(device)) {
-                        stopMtuWait();
-                        notifyWatchConnected(device);
-                    } else {
-                        notifyError("Bluetooth disconnected while negotiating MTU.");
-                    }
-                };
-                handler.postDelayed(mtuTimeout, MTU_TIMEOUT_MS);
-                return;
-            }
+            if (requested) return;
+            stopMtuWait();
         }
         notifyWatchConnected(device);
     }
