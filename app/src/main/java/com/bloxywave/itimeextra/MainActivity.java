@@ -421,6 +421,8 @@ public final class MainActivity extends Activity {
         }
         jieliWriteCharacteristic = services.write;
         jieliNotifyCharacteristic = services.notify;
+        log("AE01 properties: " + services.write.getProperties() +
+                "; AE02 properties: " + services.notify.getProperties());
         descriptorQueue.clear();
         readQueue.clear();
 
@@ -558,8 +560,9 @@ public final class MainActivity extends Activity {
         }
         if (chunk == null) return;
 
-        int writeType = (jieliWriteCharacteristic.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
-                ? BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE : BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
+        int properties = jieliWriteCharacteristic.getProperties();
+        int writeType = (properties & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
+                ? BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT : BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE;
         boolean started;
         try {
             jieliWriteCharacteristic.setWriteType(writeType);
