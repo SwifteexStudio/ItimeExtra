@@ -15,6 +15,8 @@ import com.jieli.jl_rcsp.impl.RcspAuth;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
 import java.util.UUID;
 
 /** Owns the single Jieli Bluetooth transport and its single RCSP authentication flow. */
@@ -29,6 +31,9 @@ public final class BluetoothSession {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<String, Boolean> authenticated = new HashMap<>();
+    // A connection callback and the immediate connected-state check can both fire.
+    // Keep exactly one RCSP authentication exchange active per device.
+    private final Set<String> authInProgress = new HashSet<>();
     private Listener listener;
     private BluetoothOption option;
     private BluetoothManager bluetooth;
@@ -54,6 +59,7 @@ public final class BluetoothSession {
             } else if (status == BluetoothConstant.CONNECT_STATE_DISCONNECT) {
                 handler.post(() -> {
                     authenticated.remove(device.getAddress());
+                    authInProgress.remove(device.getAddress());
                     auth.stopAuth(device, false);
                     stopMtuWait();
                     if (watch != null) watch.onDisconnected(device);
@@ -113,6 +119,7 @@ public final class BluetoothSession {
         public void onAuthSuccess(BluetoothDevice device) {
             if (device == null) return;
             authenticated.put(device.getAddress(), true);
+            authInProgress.remove(device.getAddress());
             notifyStatus("Watch authenticated. Negotiating BLE transfer size...");
             finishAuthentication(device);
         }
@@ -123,6 +130,7 @@ public final class BluetoothSession {
             // Do not promote an authentication timeout to success. WatchOpImpl
             // must only start RCSP after Jieli confirms authentication.
             authenticated.put(device.getAddress(), false);
+            authInProgress.remove(device.getAddress());
             notifyError("Watch authentication failed (" + code + "): " + message
                     + " | Auth TX packets: " + authPacketsSent
                     + ", last TX accepted: " + lastAuthSendAccepted
@@ -205,6 +213,8 @@ public final class BluetoothSession {
             }
             BluetoothDevice device = adapter.getRemoteDevice(address);
             lastFailure = null;
+            authenticated.remove(address);
+            authInProgress.remove(address);
             authPacketsSent = 0;
             authPacketsReceived = 0;
             bleNotificationsSeen = 0;
@@ -246,13 +256,18 @@ public final class BluetoothSession {
         handler.post(() -> {
             if (auth == null || bluetooth == null) return;
             notifyStatus("Bluetooth connected. Authenticating watch...");
-            if (Boolean.TRUE.equals(authenticated.get(device.getAddress()))) {
+            String address = device.getAddress();
+            if (Boolean.TRUE.equals(authenticated.get(address))) {
                 finishAuthentication(device);
                 return;
             }
+            // connectBtDevice() may synchronously make isConnectedDevice() true,
+            // then deliver onConnection() as well. Never restart an active auth task.
+            if (!authInProgress.add(address)) return;
             auth.stopAuth(device, false);
             boolean started = auth.startAuth(device);
             if (!started) {
+                authInProgress.remove(address);
                 notifyError("Jieli authentication could not be started.");
                 bluetooth.disconnectBtDevice(device);
             }
@@ -355,6 +370,7 @@ public final class BluetoothSession {
             watch = null;
         }
         authenticated.clear();
+        authInProgress.clear();
         if (BluetoothCore.isInit()) {
             BluetoothCore.getInstance().release();
         }
