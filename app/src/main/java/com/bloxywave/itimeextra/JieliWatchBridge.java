@@ -108,7 +108,9 @@ public final class JieliWatchBridge extends WatchOpImpl {
     }
 
     public boolean isReady() {
-        return targetDevice != null && isWatchSystemOk();
+        // Music/file-transfer commands require both protocol initialization and
+        // the watch system initialization to have completed successfully.
+        return targetDevice != null && isRcspInit() && isWatchSystemOk();
     }
 
     public BluetoothDevice getTargetDevice() {
