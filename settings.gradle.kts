@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "iTimeExtra"
+rootProject.name = "iTimeMusic"
 include(":app")

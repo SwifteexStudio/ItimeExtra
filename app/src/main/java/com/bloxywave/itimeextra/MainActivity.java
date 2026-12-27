@@ -3,6 +3,7 @@ package com.bloxywave.itimeextra;
 import android.Manifest;
 import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -33,10 +34,8 @@ public final class MainActivity extends Activity {
     private TextView watchStatus;
     private TextView selectedStatus;
     private TextView transferStatus;
-    private TextView diagnostics;
     private Button connectButton;
     private Button sendButton;
-    private final List<String> diagnosticLines = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -48,40 +47,37 @@ public final class MainActivity extends Activity {
     private void buildInterface() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(22), dp(24), dp(22), dp(24));
+        root.setPadding(dp(22), dp(26), dp(22), dp(24));
 
         TextView title = new TextView(this);
         title.setText("iTime Music");
         title.setTextSize(30);
         title.setGravity(Gravity.CENTER);
-        title.setPadding(0, 0, 0, dp(5));
+        title.setPadding(0, 0, 0, dp(6));
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Transfer MP3 files to your watch's local music storage");
-        subtitle.setTextSize(14);
+        subtitle.setText("Send MP3 files to your watch");
+        subtitle.setTextSize(15);
         subtitle.setGravity(Gravity.CENTER);
-        subtitle.setPadding(0, 0, 0, dp(22));
+        subtitle.setPadding(0, 0, 0, dp(24));
 
         watchStatus = section("Watch: disconnected");
         selectedStatus = section("No MP3 files selected");
         transferStatus = section("Transfer: idle");
-        diagnostics = section("Ready.");
 
         root.addView(title);
         root.addView(subtitle);
         root.addView(watchStatus);
 
-        connectButton = actionButton("Connect to iTime ITA 4908", v -> connectWatch());
+        connectButton = actionButton("Connect to iTime", v -> connectWatch());
         root.addView(connectButton);
         root.addView(actionButton("Choose MP3 files", v -> chooseMusic()));
         root.addView(selectedStatus);
-        sendButton = actionButton("Send MP3s to watch", v -> sendMusic());
+
+        sendButton = actionButton("Send to watch", v -> sendMusic());
         root.addView(sendButton);
         root.addView(actionButton("Cancel transfer", v -> cancelTransfer()));
         root.addView(transferStatus);
-        root.addView(actionButton("Disconnect watch", v -> disconnectWatch()));
-        root.addView(section("DIAGNOSTICS"));
-        root.addView(diagnostics);
 
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root);
@@ -92,7 +88,7 @@ public final class MainActivity extends Activity {
         TextView view = new TextView(this);
         view.setText(text);
         view.setTextSize(15);
-        view.setPadding(0, dp(12), 0, dp(12));
+        view.setPadding(0, dp(13), 0, dp(13));
         return view;
     }
 
@@ -109,17 +105,17 @@ public final class MainActivity extends Activity {
     }
 
     private void connectWatch() {
-        if (!hasBluetoothPermissions()) {
-            requestBluetoothPermissions();
+        if (!hasBluetoothPermission()) {
+            requestBluetoothPermission();
             return;
         }
         BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
         if (adapter == null) {
-            setDiagnostic("This phone does not have Bluetooth support.");
+            setWatchStatus("Bluetooth is not supported on this phone.");
             return;
         }
         if (!adapter.isEnabled()) {
-            setDiagnostic("Turn on Bluetooth, then tap Connect again.");
+            setWatchStatus("Turn on Bluetooth, then connect again.");
             return;
         }
 
@@ -130,8 +126,7 @@ public final class MainActivity extends Activity {
                     @Override
                     public void onStatus(String message) {
                         runOnUiThread(() -> {
-                            watchStatus.setText("Watch: " + message);
-                            setDiagnostic(message);
+                            setWatchStatus(message);
                             updateControls();
                         });
                     }
@@ -139,8 +134,7 @@ public final class MainActivity extends Activity {
                     @Override
                     public void onReady() {
                         runOnUiThread(() -> {
-                            watchStatus.setText("Watch: ready for music transfer");
-                            setDiagnostic("Watch system initialized successfully.");
+                            setWatchStatus("Connected and ready for music.");
                             updateControls();
                         });
                     }
@@ -148,20 +142,21 @@ public final class MainActivity extends Activity {
                     @Override
                     public void onError(String message) {
                         runOnUiThread(() -> {
-                            watchStatus.setText("Watch: " + message);
-                            setDiagnostic(message);
+                            setWatchStatus(message);
                             updateControls();
                         });
                     }
                 });
                 transferManager = new MusicTransferManager(this, bluetoothSession.getWatchManager());
             }
+
             connectButton.setEnabled(false);
-            bluetoothSession.connectSavedWatch(WATCH_ADDRESS);
+            if (!bluetoothSession.connectSavedWatch(WATCH_ADDRESS)) {
+                connectButton.setEnabled(true);
+            }
         } catch (RuntimeException | LinkageError error) {
             connectButton.setEnabled(true);
-            setDiagnostic("Bluetooth setup failed: " + error.getClass().getSimpleName()
-                    + ": " + error.getMessage());
+            setWatchStatus("Bluetooth setup failed: " + error.getMessage());
         }
     }
 
@@ -170,7 +165,8 @@ public final class MainActivity extends Activity {
         intent.setType("audio/*");
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         startActivityForResult(intent, REQUEST_MUSIC);
     }
 
@@ -187,9 +183,12 @@ public final class MainActivity extends Activity {
         } else if (data.getData() != null) {
             addSelectedTrack(data.getData());
         }
-        selectedStatus.setText(selectedTracks.isEmpty()
-                ? "No MP3 files selected"
-                : selectedTracks.size() + " MP3 file(s) selected:\n" + trackNames());
+
+        if (selectedTracks.isEmpty()) {
+            selectedStatus.setText("No MP3 files selected");
+        } else {
+            selectedStatus.setText(selectedTracks.size() + " MP3 file(s) selected:\n" + trackNames());
+        }
         transferStatus.setText("Transfer: idle");
         updateControls();
     }
@@ -197,14 +196,14 @@ public final class MainActivity extends Activity {
     private void addSelectedTrack(Uri uri) {
         if (uri == null) return;
         try {
-            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            getContentResolver().takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } catch (SecurityException ignored) {
         }
+
         String name = queryDisplayName(uri);
-        if (!name.toLowerCase(Locale.ROOT).endsWith(".mp3")) {
-            setDiagnostic("Skipped non-MP3 file: " + name);
-            return;
-        }
+        if (!name.toLowerCase(Locale.ROOT).endsWith(".mp3")) return;
+
         for (MusicTransferManager.Track track : selectedTracks) {
             if (track.uri.equals(uri)) return;
         }
@@ -213,8 +212,8 @@ public final class MainActivity extends Activity {
 
     private String queryDisplayName(Uri uri) {
         String name = "track.mp3";
-        try (Cursor cursor = getContentResolver().query(uri,
-                new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+        try (Cursor cursor = getContentResolver().query(
+                uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {
                 int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
                 if (index >= 0) name = cursor.getString(index);
@@ -235,22 +234,19 @@ public final class MainActivity extends Activity {
 
     private void sendMusic() {
         if (bluetoothSession == null || !bluetoothSession.isReady() || transferManager == null) {
-            setDiagnostic("Connect to the watch and wait until its system is ready first.");
+            setTransferStatus("Connect to the watch and wait until it is ready.");
             return;
         }
         if (selectedTracks.isEmpty()) {
-            setDiagnostic("Choose at least one MP3 file first.");
+            setTransferStatus("Choose at least one MP3 file first.");
             return;
         }
+
         sendButton.setEnabled(false);
-        transferStatus.setText("Transfer: preparing...");
         transferManager.transfer(new ArrayList<>(selectedTracks), new MusicTransferManager.Listener() {
             @Override
             public void onStatus(String message) {
-                runOnUiThread(() -> {
-                    transferStatus.setText("Transfer: " + message);
-                    setDiagnostic(message);
-                });
+                runOnUiThread(() -> transferStatus.setText("Transfer: " + message));
             }
 
             @Override
@@ -262,8 +258,7 @@ public final class MainActivity extends Activity {
             @Override
             public void onComplete(int total) {
                 runOnUiThread(() -> {
-                    transferStatus.setText("Transfer complete. " + total + " MP3 file(s) sent.");
-                    setDiagnostic("Jieli confirmed the transfer task(s) finished.");
+                    transferStatus.setText("Done. " + total + " MP3 file(s) sent to the watch.");
                     sendButton.setEnabled(true);
                 });
             }
@@ -272,7 +267,6 @@ public final class MainActivity extends Activity {
             public void onError(String message) {
                 runOnUiThread(() -> {
                     transferStatus.setText("Transfer failed: " + message);
-                    setDiagnostic(message);
                     sendButton.setEnabled(true);
                 });
             }
@@ -283,32 +277,21 @@ public final class MainActivity extends Activity {
         if (transferManager != null) {
             transferManager.cancel();
             transferStatus.setText("Transfer: cancelled");
-            setDiagnostic("Transfer cancellation requested.");
-            sendButton.setEnabled(true);
+            updateControls();
         }
     }
 
-    private void disconnectWatch() {
-        if (bluetoothSession != null) bluetoothSession.disconnect();
+    private boolean hasBluetoothPermission() {
+        return Build.VERSION.SDK_INT < 31
+                || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                == PackageManager.PERMISSION_GRANTED;
     }
 
-    private boolean hasBluetoothPermissions() {
+    private void requestBluetoothPermission() {
         if (Build.VERSION.SDK_INT >= 31) {
-            return checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-                    && checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED;
-        }
-        return Build.VERSION.SDK_INT < 23
-                || checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
-    }
-
-    private void requestBluetoothPermissions() {
-        if (Build.VERSION.SDK_INT >= 31) {
-            requestPermissions(new String[]{
-                    Manifest.permission.BLUETOOTH_SCAN,
-                    Manifest.permission.BLUETOOTH_CONNECT
-            }, REQUEST_PERMISSIONS);
-        } else if (Build.VERSION.SDK_INT >= 23) {
-            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQUEST_PERMISSIONS);
+            requestPermissions(
+                    new String[]{Manifest.permission.BLUETOOTH_CONNECT},
+                    REQUEST_PERMISSIONS);
         }
     }
 
@@ -316,24 +299,19 @@ public final class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode != REQUEST_PERMISSIONS) return;
-        boolean granted = grantResults.length > 0;
-        for (int result : grantResults) granted &= result == PackageManager.PERMISSION_GRANTED;
-        if (granted) connectWatch();
-        else setDiagnostic("Bluetooth permission was denied.");
+        if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            connectWatch();
+        } else {
+            setWatchStatus("Bluetooth permission was denied.");
+        }
     }
 
-    private void setDiagnostic(String message) {
-        if (message == null || message.trim().isEmpty()) return;
-        String line = new java.text.SimpleDateFormat("HH:mm:ss", Locale.ROOT)
-                .format(new java.util.Date()) + "  " + message;
-        diagnosticLines.add(line);
-        while (diagnosticLines.size() > 40) diagnosticLines.remove(0);
-        StringBuilder history = new StringBuilder();
-        for (String entry : diagnosticLines) {
-            if (history.length() > 0) history.append('\n');
-            history.append(entry);
-        }
-        diagnostics.setText(history.toString());
+    private void setWatchStatus(String message) {
+        if (watchStatus != null) watchStatus.setText("Watch: " + message);
+    }
+
+    private void setTransferStatus(String message) {
+        if (transferStatus != null) transferStatus.setText("Transfer: " + message);
     }
 
     private void updateControls() {

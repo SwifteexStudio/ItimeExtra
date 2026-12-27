@@ -1,30 +1,23 @@
 # iTime Music
 
-A focused Android companion for transferring MP3 files to the local music storage of supported Jieli RCSP watches, targeting the iTime ITA 4908.
+A small Android companion for sending MP3 files from your phone to the local music storage on your iTime watch.
 
-## Features
+## What it does
 
-- Connect to the saved iTime watch over the Jieli Bluetooth transport.
-- Run one RCSP authentication flow and wait for watch-system initialization.
-- Select one or multiple MP3 files using Android's document picker.
-- Select the online watch storage using Jieli's FileBrowseManager and DeviceChoseUtil.
-- Transfer files with Jieli's UriTransferTask / TransferTask pipeline and the official multi-file BatchCmd sequence.
-- Show per-file progress and transfer errors.
+- Connects to the saved iTime watch over its Jieli BLE connection.
+- Waits for RCSP authentication and watch-system initialization.
+- Selects one or more MP3 files using Android's system file picker.
+- Transfers tracks sequentially to the watch using Jieli's file-transfer tasks.
+- Shows transfer progress and reports device-side failures.
 
-The app intentionally does not include health dashboards, watch controls, firmware updates, or unrelated features.
+No account, cloud service, health dashboard, or unrelated watch controls.
 
 ## Build
 
-GitHub Actions downloads the official Jieli Health SDK AAR dependencies and runs:
+GitHub Actions downloads the Jieli Health SDK AARs and builds the debug APK with Gradle.
 
-```bat
-gradle --no-daemon assembleDebug
-```
+Open **Actions → Android APK Build → latest successful run → Artifacts** and download `iTime-Music-debug-apk`.
 
-The debug APK is published as the `iTimeExtra-debug-apk` workflow artifact.
+## Compatibility
 
-## Device compatibility
-
-The watch must expose Jieli RCSP and an online writable storage device. The app reports when Jieli does not expose a target storage device; it does not pretend a transfer succeeded.
-
-The default saved watch address is configured in `MainActivity.java`.
+The watch must expose the Jieli RCSP service and a writable online storage device. The app does not report success unless the SDK transfer tasks finish successfully.

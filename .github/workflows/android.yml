@@ -21,16 +21,17 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Install Android API 37
+      - name: Install Android SDK 37
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;37.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37" "build-tools;37.0.0"
 
       - name: Download official Jieli Health SDK
         run: |
           curl -fsSL "https://codeload.github.com/Jieli-Tech/Android-JL_Health/zip/bf90d5193638a0c3e1e1710a9694466b0d1472dd" -o /tmp/jieli-health.zip
           unzip -q /tmp/jieli-health.zip -d /tmp/jieli-health
-          SDK_DIR="$(find /tmp/jieli-health -maxdepth 2 -type d -name libs | head -n 1)"
+          SDK_DIR="$(find /tmp/jieli-health -maxdepth 3 -type d -name libs | head -n 1)"
+          test -n "$SDK_DIR"
           mkdir -p app/libs
           cp "$SDK_DIR/JL_Watch_V1.15.0_11420-release.aar" app/libs/
           cp "$SDK_DIR/jl_rcsp_V0.10.0_905-release.aar" app/libs/
@@ -38,7 +39,6 @@ jobs:
           cp "$SDK_DIR/jldecryption_v0.4-release.aar" app/libs/
           cp "$SDK_DIR/BmpConvert_V1.8.0_10806-release.aar" app/libs/
           cp "$SDK_DIR/jl_bt_ota_V1.12.0_11106-release.aar" app/libs/
-          echo "Jieli SDK libraries staged:"
           ls -lh app/libs
 
       - name: Set up Gradle
@@ -47,11 +47,11 @@ jobs:
           gradle-version: "9.4.1"
 
       - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon clean assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: iTimeExtra-debug-apk
+          name: iTime-Music-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

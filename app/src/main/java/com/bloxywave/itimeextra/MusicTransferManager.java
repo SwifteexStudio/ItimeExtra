@@ -25,10 +25,11 @@ import android.bluetooth.BluetoothDevice;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Uses Jieli's own music/file-transfer task pipeline. */
+/** Serializes Jieli file-transfer tasks and targets the watch's online storage. */
 public final class MusicTransferManager {
     public static final class Track {
         public final Uri uri;
@@ -53,6 +54,7 @@ public final class MusicTransferManager {
     private List<Track> tracks = new ArrayList<>();
     private ITask currentTask;
     private boolean batchTransfer;
+    private boolean batchStarted;
     private boolean cancelled;
 
     public MusicTransferManager(Context context, ItimeWatchManager watch) {
@@ -61,7 +63,9 @@ public final class MusicTransferManager {
     }
 
     public void transfer(List<Track> selected, Listener listener) {
+        cancel();
         this.listener = listener;
+
         if (selected == null || selected.isEmpty()) {
             fail("Choose at least one MP3 file.");
             return;
@@ -76,17 +80,21 @@ public final class MusicTransferManager {
             fail("The watch has not exposed an online storage device.");
             return;
         }
+
         SDCardBean storage = DeviceChoseUtil.getTargetDev();
         if (storage == null || !onlineDevices.contains(storage)) {
-            fail("Jieli could not find the watch's selected music storage.");
+            storage = onlineDevices.get(0);
+        }
+        if (storage == null) {
+            fail("No writable watch storage was found.");
             return;
         }
 
-        cancel();
-        this.tracks = new ArrayList<>(selected);
-        this.cancelled = false;
-        this.batchTransfer = tracks.size() > 1;
-        notifyStatus("Using watch storage. Preparing " + tracks.size() + " MP3 file(s)...");
+        tracks = new ArrayList<>(selected);
+        cancelled = false;
+        batchTransfer = tracks.size() > 1;
+        batchStarted = false;
+        notifyStatus("Preparing " + tracks.size() + " MP3 file(s) for watch storage...");
 
         ITask previous = null;
         for (int i = tracks.size() - 1; i >= 0; i--) {
@@ -94,12 +102,17 @@ public final class MusicTransferManager {
             TransferTask.Param param = new TransferTask.Param();
             param.devHandler = storage.getDevHandler();
 
+            // The original iTime app uses UTF-16LE for the watch-side path.
+            param.isOtherEncode = true;
+            param.encodeType = StandardCharsets.UTF_16LE.name();
+            param.useFlash = isFlashStorage(storage);
+
             ITask task;
             try {
                 if (Build.VERSION.SDK_INT > Build.VERSION_CODES.P) {
                     task = new UriTransferTask(context, watch, track.uri.toString(), track.name, param);
                 } else {
-                    File cached = copyToCache(track);
+                    File cached = copyToCache(track, i);
                     task = new TransferTask(watch, cached.getAbsolutePath(), param);
                 }
             } catch (Exception error) {
@@ -114,7 +127,9 @@ public final class MusicTransferManager {
 
         if (batchTransfer) {
             sendBatchCommand(BatchCmd.OP_START, () -> {
-                if (!cancelled && currentTask != null) currentTask.start();
+                if (cancelled || currentTask == null) return;
+                batchStarted = true;
+                currentTask.start();
             }, error -> fail("The watch rejected the multi-file transfer: " + error));
         } else if (currentTask != null) {
             currentTask.start();
@@ -124,12 +139,16 @@ public final class MusicTransferManager {
     public void cancel() {
         cancelled = true;
         if (currentTask != null) {
-            currentTask.cancel((byte) 0x00);
+            try {
+                currentTask.cancel((byte) 0x00);
+            } catch (RuntimeException ignored) {
+            }
             currentTask = null;
         }
-        if (batchTransfer && watch != null && watch.isReady()) {
+        if (batchStarted && watch != null && watch.isReady()) {
             sendBatchCommand(BatchCmd.OP_STOP, () -> {}, error -> {});
         }
+        batchStarted = false;
     }
 
     private final class ChainedTaskListener implements TaskListener {
@@ -158,15 +177,15 @@ public final class MusicTransferManager {
 
         @Override
         public void onFinish() {
-            currentTask = previous;
             if (cancelled) return;
+            currentTask = previous;
             if (previous != null) {
                 previous.start();
                 return;
             }
-            if (batchTransfer) {
+            if (batchStarted) {
                 sendBatchCommand(BatchCmd.OP_STOP, () -> complete(), error ->
-                        fail("Files transferred, but the watch did not confirm batch completion: " + error));
+                        fail("Tracks transferred, but the watch did not confirm batch completion: " + error));
             } else {
                 complete();
             }
@@ -189,12 +208,14 @@ public final class MusicTransferManager {
         }
     }
 
-    private void sendBatchCommand(int operation, Runnable success, java.util.function.Consumer<String> failure) {
+    private void sendBatchCommand(int operation, Runnable success,
+                                  java.util.function.Consumer<String> failure) {
         BluetoothDevice device = watch.getConnectedDevice();
         if (device == null) {
             failure.accept("No connected watch.");
             return;
         }
+
         BatchCmd command = new BatchCmd(new BatchCmd.Param(
                 CHexConver.intToByte(operation), new byte[]{0x02}));
         OnOperationCallback<Boolean> callback = new OnOperationCallback<Boolean>() {
@@ -211,7 +232,9 @@ public final class MusicTransferManager {
         IHandleResult<Boolean, BatchCmd> resultHandler = new IHandleResult<Boolean, BatchCmd>() {
             @Override
             public int hasResult(BluetoothDevice target, BatchCmd result) {
-                if (result == null || result.getResponse() == null) return StateCode.STATUS_UNKNOWN;
+                if (result == null || result.getResponse() == null) {
+                    return StateCode.STATUS_UNKNOWN;
+                }
                 return CHexConver.byteToInt(result.getResponse().getRet());
             }
 
@@ -225,14 +248,36 @@ public final class MusicTransferManager {
     }
 
     private void stopBatchQuietly() {
-        if (batchTransfer && watch != null && watch.isReady()) {
+        if (batchStarted && watch != null && watch.isReady()) {
+            batchStarted = false;
             sendBatchCommand(BatchCmd.OP_STOP, () -> {}, error -> {});
         }
     }
 
-    private File copyToCache(Track track) throws Exception {
+    private boolean isFlashStorage(SDCardBean storage) {
+        try {
+            Object value;
+            try {
+                value = storage.getClass().getMethod("getType").invoke(storage);
+            } catch (NoSuchMethodException ignored) {
+                value = storage.getClass().getMethod("j").invoke(storage);
+            }
+            if (value instanceof Number) {
+                int type = ((Number) value).intValue();
+                return type == 2 || type == 4;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private File copyToCache(Track track, int index) throws Exception {
+        File directory = new File(context.getCacheDir(), "itime-music");
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw new IllegalStateException("Cannot create temporary music folder.");
+        }
         String safeName = track.name.replaceAll("[^A-Za-z0-9._ -]", "_");
-        File target = new File(context.getCacheDir(), safeName);
+        File target = new File(directory, index + "_" + safeName);
         ContentResolver resolver = context.getContentResolver();
         try (InputStream input = resolver.openInputStream(track.uri);
              FileOutputStream output = new FileOutputStream(target)) {
@@ -247,11 +292,15 @@ public final class MusicTransferManager {
 
     private void complete() {
         currentTask = null;
+        batchStarted = false;
+        batchTransfer = false;
         notifyStatus("All selected tracks were transferred to watch storage.");
         if (listener != null) listener.onComplete(tracks.size());
     }
 
     private void fail(String message) {
+        currentTask = null;
+        batchStarted = false;
         notifyStatus(message);
         if (listener != null) listener.onError(message);
     }
