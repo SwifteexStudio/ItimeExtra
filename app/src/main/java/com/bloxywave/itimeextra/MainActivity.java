@@ -33,7 +33,6 @@ import com.jieli.bluetooth_connect.bean.BluetoothOption;
 import com.jieli.bluetooth_connect.bean.ErrorInfo;
 import com.jieli.bluetooth_connect.constant.BluetoothConstant;
 import com.jieli.bluetooth_connect.impl.BluetoothCore;
-import com.jieli.bluetooth_connect.impl.BluetoothManager;
 import com.jieli.bluetooth_connect.interfaces.callback.BluetoothEventCallback;
 import com.jieli.jl_filebrowse.FileBrowseManager;
 import com.jieli.jl_filebrowse.bean.SDCardBean;
@@ -65,7 +64,7 @@ public final class MainActivity extends Activity {
     private static final UUID UUID_CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
     private BluetoothAdapter bluetoothAdapter;
-    private BluetoothManager jieliBluetoothManager;
+    private com.jieli.bluetooth_connect.impl.BluetoothManager jieliBluetoothManager;
     private BluetoothOption jieliBluetoothOption;
     private final BluetoothEventCallback jieliBluetoothCallback = new BluetoothEventCallback() {
         @Override
@@ -263,7 +262,7 @@ public final class MainActivity extends Activity {
         jieliBluetoothOption = BluetoothOption.createDefaultOption()
                 .setNeedChangeBleMtu(true).setMtu(247).setUseMultiDevice(false);
         if (!BluetoothCore.isInit()) BluetoothCore.init(this, jieliBluetoothOption);
-        jieliBluetoothManager = BluetoothManager.getInstance();
+        jieliBluetoothManager = com.jieli.bluetooth_connect.impl.BluetoothManager.getInstance();
         jieliBluetoothManager.registerBluetoothCallback(jieliBluetoothCallback);
         watchBridge = new JieliWatchBridge();
         watchBridge.setListener(new JieliWatchBridge.Listener() {
